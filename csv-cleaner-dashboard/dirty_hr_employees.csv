@@ -1,0 +1,11 @@
+Department Name , Annual Salary , Years Experience , Office Location , Employment Type
+Engineering , 95000 , 5 , New York , Full-Time
+  Marketing , 68000 , 3 , Chicago , Full-Time
+Engineering , 95000 , 5 , New York , Full-Time
+Human Resources ,  , 7 ,  , Part-Time
+Sales , 72000 , NULL , Austin , Contract
+  Customer Support , 52000 , 2 , nan , Full-Time
+Sales , 72000 , NULL , Austin , Contract
+Finance , 88000 , 6 , New York , None
+Engineering ,  , 4 , San Francisco , Full-Time
+Marketing , 64000 , 2 ,  , Full-Time
