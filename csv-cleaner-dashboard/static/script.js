@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", function () {
-    // 1. Dark / Light Theme Toggle (persists in localStorage)
+    // 1. Dark / Light Mode Toggle
     const htmlEl = document.documentElement;
     const themeToggle = document.getElementById("themeToggle");
     const themeIcon = document.getElementById("themeIcon");
@@ -17,11 +17,14 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // 2. Interactive Drag & Drop CSV Zone
+    // 2. Drag & Drop Upload + Sample Dataset Trigger
+    const uploadForm = document.getElementById("uploadForm");
     const dropZone = document.getElementById("dropZone");
     const fileInput = document.getElementById("data_file");
     const dropTitle = document.getElementById("dropTitle");
     const fileNameDisplay = document.getElementById("fileNameDisplay");
+    const sampleBtn = document.getElementById("sampleBtn");
+    const useSampleInput = document.getElementById("useSampleInput");
 
     if (dropZone && fileInput) {
         dropZone.addEventListener("click", () => fileInput.click());
@@ -40,12 +43,14 @@ document.addEventListener("DOMContentLoaded", function () {
             dropZone.classList.remove("dragover");
             if (e.dataTransfer.files.length > 0) {
                 fileInput.files = e.dataTransfer.files;
+                useSampleInput.value = "0";
                 updateFileLabel(e.dataTransfer.files[0]);
             }
         });
 
         fileInput.addEventListener("change", () => {
             if (fileInput.files.length > 0) {
+                useSampleInput.value = "0";
                 updateFileLabel(fileInput.files[0]);
             }
         });
@@ -57,29 +62,157 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     }
 
-    // 3. Styled Chart.js Visualization
+    if (sampleBtn && uploadForm && useSampleInput) {
+        sampleBtn.addEventListener("click", () => {
+            useSampleInput.value = "1";
+            uploadForm.submit();
+        });
+    }
+
+    // 3. Before & After Comparison Tabs + Searchable Paginated Data Table
+    let activeTableId = "cleanedDataTable";
+    let currentPage = 1;
+    const rowsPerPage = 8;
+
+    const searchInput = document.getElementById("tableSearchInput");
+    const prevBtn = document.getElementById("prevPageBtn");
+    const nextBtn = document.getElementById("nextPageBtn");
+    const pageInfo = document.getElementById("tablePageInfo");
+    const tabBtns = document.querySelectorAll(".tab-btn");
+
+    function updateTablePagination() {
+        const table = document.getElementById(activeTableId);
+        if (!table) return;
+
+        const query = (searchInput ? searchInput.value : "").toLowerCase().trim();
+        const allRows = Array.from(table.querySelectorAll("tbody tr"));
+
+        const matchedRows = allRows.filter((tr) =>
+            tr.textContent.toLowerCase().includes(query)
+        );
+
+        const totalPages = Math.max(1, Math.ceil(matchedRows.length / rowsPerPage));
+        if (currentPage > totalPages) currentPage = totalPages;
+
+        const startIdx = (currentPage - 1) * rowsPerPage;
+        const endIdx = startIdx + rowsPerPage;
+
+        allRows.forEach((tr) => (tr.style.display = "none"));
+        matchedRows.slice(startIdx, endIdx).forEach((tr) => (tr.style.display = ""));
+
+        if (pageInfo) pageInfo.textContent = `Page ${currentPage}/${totalPages}`;
+        if (prevBtn) prevBtn.disabled = currentPage <= 1;
+        if (nextBtn) nextBtn.disabled = currentPage >= totalPages;
+    }
+
+    if (tabBtns.length > 0) {
+        tabBtns.forEach((btn) => {
+            btn.addEventListener("click", () => {
+                tabBtns.forEach((b) => b.classList.remove("active"));
+                btn.classList.add("active");
+                const target = btn.dataset.target;
+                document.getElementById("cleanedView").style.display = target === "cleanedView" ? "block" : "none";
+                document.getElementById("rawView").style.display = target === "rawView" ? "block" : "none";
+                activeTableId = target === "cleanedView" ? "cleanedDataTable" : "rawDataTable";
+                currentPage = 1;
+                updateTablePagination();
+            });
+        });
+
+        if (searchInput) {
+            searchInput.addEventListener("input", () => {
+                currentPage = 1;
+                updateTablePagination();
+            });
+        }
+        if (prevBtn) {
+            prevBtn.addEventListener("click", () => {
+                if (currentPage > 1) {
+                    currentPage--;
+                    updateTablePagination();
+                }
+            });
+        }
+        if (nextBtn) {
+            nextBtn.addEventListener("click", () => {
+                currentPage++;
+                updateTablePagination();
+            });
+        }
+        updateTablePagination();
+    }
+
+    // 4. Advanced Data Visualization (Chart.js Multi-Axis & Chart Type Explorer)
     const chartCanvas = document.getElementById("analyticsChart");
-    if (chartCanvas && chartCanvas.dataset.chart) {
-        const chartPayload = JSON.parse(chartCanvas.dataset.chart);
+    const xSelect = document.getElementById("chartXSelect");
+    const ySelect = document.getElementById("chartYSelect");
+    const typeSelect = document.getElementById("chartTypeSelect");
+    let chartInstance = null;
 
-        if (chartPayload.labels && chartPayload.labels.length > 0) {
-            const ctx = chartCanvas.getContext("2d");
-            const gradient = ctx.createLinearGradient(0, 0, 0, 280);
-            gradient.addColorStop(0, "rgba(99, 102, 241, 0.95)");
-            gradient.addColorStop(1, "rgba(139, 92, 246, 0.35)");
+    if (chartCanvas && chartCanvas.dataset.payload) {
+        const payload = JSON.parse(chartCanvas.dataset.payload);
 
-            new Chart(chartCanvas, {
-                type: "bar",
+        payload.cat_cols.forEach((col) => {
+            const opt = document.createElement("option");
+            opt.value = col;
+            opt.textContent = `Group By: ${col}`;
+            if (col === payload.default_x) opt.selected = true;
+            xSelect.appendChild(opt);
+        });
+
+        payload.num_cols.forEach((col) => {
+            const opt = document.createElement("option");
+            opt.value = col;
+            opt.textContent = `Metric: Sum of ${col}`;
+            if (col === payload.default_y) opt.selected = true;
+            ySelect.appendChild(opt);
+        });
+        const countOpt = document.createElement("option");
+        countOpt.value = "__count__";
+        countOpt.textContent = "Metric: Record Count";
+        if (payload.default_y === "__count__") countOpt.selected = true;
+        ySelect.appendChild(countOpt);
+
+        function renderChart() {
+            const xCol = xSelect.value;
+            const yCol = ySelect.value;
+            const chartType = typeSelect.value;
+
+            const totals = {};
+            payload.records.forEach((row) => {
+                const key = String(row[xCol] ?? "Unknown");
+                const val = yCol === "__count__" ? 1 : (parseFloat(row[yCol]) || 0);
+                totals[key] = (totals[key] || 0) + val;
+            });
+
+            const entries = Object.entries(totals).slice(0, 12);
+            const labels = entries.map(([k]) => k);
+            const values = entries.map(([, v]) => Math.round(v * 100) / 100);
+            const metricLabel = yCol === "__count__"
+                ? `Record Count by ${xCol}`
+                : `Total ${yCol} by ${xCol}`;
+
+            if (chartInstance) chartInstance.destroy();
+
+            const palette = [
+                "#6366f1", "#8b5cf6", "#10b981", "#06b6d4",
+                "#f59e0b", "#ec4899", "#3b82f6", "#14b8a6"
+            ];
+            const isRadial = chartType === "doughnut" || chartType === "polarArea";
+
+            chartInstance = new Chart(chartCanvas, {
+                type: chartType,
                 data: {
-                    labels: chartPayload.labels,
+                    labels: labels,
                     datasets: [{
-                        label: chartPayload.label_title,
-                        data: chartPayload.values,
-                        backgroundColor: gradient,
-                        borderColor: "#818cf8",
-                        borderWidth: 1,
-                        borderRadius: 8,
-                        maxBarThickness: 46
+                        label: metricLabel,
+                        data: values,
+                        backgroundColor: isRadial ? palette : "rgba(99, 102, 241, 0.85)",
+                        borderColor: isRadial ? "#111827" : "#818cf8",
+                        borderWidth: chartType === "line" ? 2.5 : 1,
+                        borderRadius: chartType === "bar" ? 8 : 0,
+                        tension: 0.35,
+                        fill: chartType === "line"
                     }]
                 },
                 options: {
@@ -88,29 +221,16 @@ document.addEventListener("DOMContentLoaded", function () {
                     plugins: {
                         legend: {
                             display: true,
-                            labels: {
-                                color: "#94a3b8",
-                                font: { family: "Inter", weight: "600", size: 12 }
-                            }
-                        },
-                        tooltip: {
-                            backgroundColor: "#0f172a",
-                            titleColor: "#f8fafc",
-                            bodyColor: "#e2e8f0",
-                            borderColor: "#334155",
-                            borderWidth: 1,
-                            padding: 10,
-                            cornerRadius: 8
+                            labels: { color: "#94a3b8", font: { family: "Inter", size: 12 } }
                         }
                     },
-                    scales: {
+                    scales: isRadial ? {} : {
                         x: {
                             grid: { display: false },
                             ticks: { color: "#94a3b8", font: { family: "Inter", size: 12 } }
                         },
                         y: {
                             beginAtZero: true,
-                            border: { display: false },
                             grid: { color: "rgba(148, 163, 184, 0.12)" },
                             ticks: { color: "#94a3b8", font: { family: "JetBrains Mono", size: 11 } }
                         }
@@ -118,5 +238,10 @@ document.addEventListener("DOMContentLoaded", function () {
                 }
             });
         }
+
+        xSelect.addEventListener("change", renderChart);
+        ySelect.addEventListener("change", renderChart);
+        typeSelect.addEventListener("change", renderChart);
+        renderChart();
     }
 });
