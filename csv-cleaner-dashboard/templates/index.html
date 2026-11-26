@@ -256,10 +256,10 @@
                                 </span>
                             </td>
                             <td>
-                                <div class="quality-bar-wrap">
-                                    <div class="quality-bar"><div class="quality-fill" style="width: {{ col.completeness }}%;"></div></div>
-                                    <span class="mono" style="font-size: 0.76rem;">{{ col.completeness }}%</span>
-                                </div>
+                               <div class="quality-bar-wrap">
+    <div class="quality-bar"><div class="quality-fill" data-width="{{ col.completeness }}"></div></div>
+    <span class="mono" style="font-size: 0.76rem;">{{ col.completeness }}%</span>
+</div>
                             </td>
                             <td class="mono">{{ col.nulls }}</td>
                             <td class="mono">{{ col.unique }}</td>
