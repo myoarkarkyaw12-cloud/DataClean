@@ -1,0 +1,11 @@
+Product Category , Units Sold , Unit Revenue , Customer Region , Order Status
+  Electronics , 12 , 450.50 , North America , Completed
+  Electronics , 12 , 450.50 , North America , Completed
+Home & Kitchen , 8 ,  , Europe , Shipped
+Apparel , 25 , 35.00 ,  , Completed
+  Books ,  , 18.99 , Asia Pacific , Pending
+Sports & Outdoors , 5 , 120.00 , North America , NULL
+Apparel , 25 , 35.00 ,  , Completed
+Electronics , 4 , nan , Europe , Completed
+Home & Kitchen , 15 , 89.99 , Latin America ,
+Beauty & Health , 30 , 24.50 , Asia Pacific , Completed

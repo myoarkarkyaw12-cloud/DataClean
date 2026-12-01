@@ -1,0 +1,7 @@
+cat << 'EOF' > .gitignore
+__pycache__/
+*.pyc
+cleaning_logs.db
+uploads/
+.env
+EOF
