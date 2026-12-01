@@ -1,44 +1,34 @@
 # DataClean — Auto Data Cleaning & Analytics Workspace
 
-**DataClean** is a full-stack web application built with **Python (Flask)**, **SQLite**, and **Chart.js** that transforms raw `.csv` and `.xlsx` spreadsheets into sanitized, analysis-ready datasets with interactive visualizations, data quality scoring, cell-level diff previews, and downloadable `.csv`, `.xlsx`, and `.pdf` reports.
-
----
+A full-stack web application built with **Python (Flask)**, **SQLite**, and **Chart.js** that transforms raw `.csv` and `.xlsx` spreadsheets into clean, analysis-ready datasets with interactive visualizations, data quality scoring, before-and-after diff tables, and downloadable `.csv`, `.xlsx`, and `.pdf` reports[cite: 6, 7, 8].
 
 ## Key Features
 
-- **Zero-DLL Pure-Python File Engine:** Parses and exports `.csv` and OpenXML `.xlsx` files using only Python's standard library (`csv`, `zipfile`, `xml.etree.ElementTree`)—eliminating native C-extension/DLL blockers on restricted Windows environments.
-- **Automated Data Cleaning Pipeline:**
-  - Standardizes messy column headers to clean `snake_case`
-  - Trims whitespace and normalizes missing-value tokens (`NULL`, `nan`, `None`, `N/A`, blanks)
-  - Removes exact duplicate records
-  - Normalizes common date formats to ISO `YYYY-MM-DD`
-  - Imputes missing numeric cells with column medians and text cells with `"Unknown"`
-  - Caps numeric outliers via the Interquartile Range (`1.5 × IQR`) rule
-- **1-to-1 Frosted-Glass Workspace:** Dedicated sidebar panels for **Upload File**, **Quality KPIs**, **Visualisation**, **Before & After Diff**, **Column Profile (EDA)**, **Final Import (SQL Audit Trail)**, and **Settings**.
-- **Interactive Visual Explorer:** Dynamically switch X-axis categories, Y-axis aggregations, and chart types (*Bar*, *Line*, *Doughnut*, *Polar Area*) powered by **Chart.js**.
-- **Before vs. After Cell Diff & Search:** Toggle between **Cleaned** (with highlighted imputed and modified cells) and **Raw Input**, complete with live row search and pagination.
-- **Multi-Format Exports:** Download cleaned `.csv` datasets, styled OpenXML `.xlsx` workbooks, and pure-Python `.pdf` data quality reports.
-- **User Authentication & Account Settings:** Secure registration and login (`werkzeug.security` password hashing), per-user isolated SQLite audit logs, and in-app profile/password management.
-
----
+- **Bright Pastel Analytics UI & DC Brand Identity:** Crisp light-mode workspace featuring a soft mint frame (`#A7C8C2`), off-white canvas (`#F7F9FB`), white cards (`#FFFFFF`), pastel teal (`#7AC7C4`), indigo (`#5B5BD6`), and coral (`#F49B9B`) accents, paired with a custom **DC** monogram mark (`static/dc-logo.png`) and favicon.
+- **Zero-DLL Pure-Python File Engine:** Custom `.csv` and OpenXML (`.xlsx`) readers and writers built on Python's standard library (`csv`, `zipfile`, `xml.etree.ElementTree`, `statistics`) with zero external native DLL dependencies[cite: 7, 8].
+- **Automated Cleaning Pipeline:** Standardizes headers to `snake_case`, trims whitespace and missing-value tokens (`NULL`, `nan`, `None`, `N/A`, blanks), deduplicates rows, normalizes common date formats to `YYYY-MM-DD`, imputes missing numeric/text values, and caps numeric outliers using IQR bounds[cite: 8].
+- **Data Health Score & EDA Profiling:** Calculates a data health score alongside column-level completeness bars, null counts, unique cardinality, and summary statistics (Min, Max, Mean, Median)[cite: 8].
+- **Before & After Diff Comparison:** Interactive searchable and paginated comparison table highlighting imputed and standardized cells against raw input[cite: 8].
+- **Interactive Chart.js Explorer:** Switch X-Axis categories, Y-Axis metrics, row ranges, and chart views (`Bar`, `Line`, `Doughnut`) dynamically in the browser[cite: 8].
+- **Multi-Format Exports & User Isolation:** Download cleaned `.csv`, styled `.xlsx`, and `.pdf` reports with per-user authentication, profile/password management, and private SQLite audit logs[cite: 8].
 
 ## Tech Stack
 
-- **Backend:** Python 3, Flask, SQLite3, Werkzeug Security
-- **Frontend:** HTML5, CSS3 (Frosted-Glass Dark Theme), Vanilla JavaScript, Chart.js
-- **File Processing:** Pure-Python CSV, OpenXML (`.xlsx`), and PDF 1.4 generators
-
----
+- **Backend:** Python 3, Flask, SQLite3, Werkzeug Security[cite: 8]
+- **Frontend:** HTML5, CSS3, JavaScript, Chart.js[cite: 8]
+- **File & Report Generation:** Pure-Python OpenXML (`.xlsx`) & PDF 1.4 (`zipfile`, `xml.etree.ElementTree`)[cite: 8]
 
 ## Project Structure
 
 ```text
 DataClean/
-├── app.py                  # Flask backend, ETL cleaning engine, auth, SQLite, XLSX & PDF exporters
+├── app.py                  # Flask routes, cleaning engine, EDA profiler, XLSX & PDF exporters
 ├── requirements.txt        # Python dependencies (Flask, Gunicorn)
+├── .gitignore              # Excludes cleaning_logs.db, uploads/, and __pycache__/
 ├── static/
-│   ├── style.css           # Frosted-glass UI styling & responsive layout
-│   └── script.js           # 1-to-1 panel switcher, drag-and-drop upload, Chart.js & table controls
+│   ├── style.css           # Pastel light-mode UI stylesheet
+│   ├── script.js           # Charts, sparklines, drag-and-drop, table search/pagination & tabs
+│   └── dc-logo.png         # DataClean DC monogram logo & favicon
 └── templates/
-    ├── index.html          # Main DataClean workspace dashboard
-    └── auth.html           # Sign In & Create Account pages (with Dark/Light toggle)
+    ├── index.html          # Main DataClean workspace & analytics dashboard
+    └── auth.html           # Sign In & Create Account pages
