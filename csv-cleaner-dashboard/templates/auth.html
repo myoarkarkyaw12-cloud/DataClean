@@ -21,9 +21,6 @@
                 <span class="brand-name">DataPulse</span>
                 <span class="brand-badge">Data Studio</span>
             </div>
-            <button id="themeToggle" class="theme-btn" title="Toggle Dark/Light Theme" type="button">
-                <span id="themeIcon">☀️</span>
-            </button>
         </div>
     </nav>
 
@@ -31,7 +28,7 @@
         <div class="card auth-card">
             <h1>{{ 'Create your workspace' if mode == 'register' else 'Welcome back' }}</h1>
             <p class="card-subtitle" style="margin-bottom: 18px;">
-                {{ 'Sign up to save private cleaning runs, quality reports, and audit logs.' if mode == 'register' else 'Log in to access your private datasets and audit history.' }}
+                {{ 'Sign up to save private cleaning runs and audit logs.' if mode == 'register' else 'Log in to access your private datasets and audit history.' }}
             </p>
 
             {% with messages = get_flashed_messages() %}
@@ -67,14 +64,6 @@
                 </button>
             </form>
 
-            <div class="auth-divider"><span>OR</span></div>
-
-            <form method="POST" action="{{ url_for('demo_login') }}">
-                <button type="submit" class="btn-secondary" style="width: 100%; text-align: center;">
-                    Continue as Demo Guest
-                </button>
-            </form>
-
             <p class="auth-switch">
                 {% if mode == 'register' %}
                     Already have an account? <a href="{{ url_for('login') }}" class="table-link">Sign in</a>
@@ -84,7 +73,5 @@
             </p>
         </div>
     </main>
-
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>
 </html>

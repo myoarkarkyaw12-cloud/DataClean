@@ -81,7 +81,7 @@ def login_required(view_func):
     @wraps(view_func)
     def wrapped(*args, **kwargs):
         if "user_id" not in session:
-            flash("Please sign in or click Demo Workspace to continue.")
+            flash("Please sign in to access your workspace.")
             return redirect(url_for("login"))
         return view_func(*args, **kwargs)
     return wrapped
@@ -458,7 +458,6 @@ def clean_dataset(raw_rows, options):
     else:
         unique_rows = trimmed_rows
 
-    # Compute raw Data Quality Score (completeness + uniqueness)
     completeness_pct = max(0.0, 1.0 - (initial_nulls / total_cells_before))
     uniqueness_pct = max(0.0, 1.0 - (duplicates_removed / max(rows_before, 1)))
     raw_quality_score = round((completeness_pct * 0.6 + uniqueness_pct * 0.4) * 100)
@@ -705,29 +704,6 @@ def login():
     return render_template("auth.html", mode="login")
 
 
-@app.route("/demo-login", methods=["POST"])
-def demo_login():
-    conn = sqlite3.connect(DB_NAME)
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-    demo_user = conn.execute("SELECT * FROM users WHERE username = 'demo_guest'").fetchone()
-
-    if not demo_user:
-        cursor.execute(
-            "INSERT INTO users (username, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
-            ("demo_guest", "demo@datapulse.local", generate_password_hash("demo1234"), datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-        )
-        conn.commit()
-        user_id = cursor.lastrowid
-    else:
-        user_id = demo_user["id"]
-
-    conn.close()
-    session["user_id"] = user_id
-    session["username"] = "demo_guest"
-    return redirect(url_for("index"))
-
-
 @app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
@@ -757,7 +733,6 @@ def index():
     }
 
     if request.method == "POST":
-        use_sample = request.form.get("use_sample") == "1"
         options = {
             "remove_duplicates": request.form.get("remove_duplicates") == "on",
             "snake_headers": request.form.get("snake_headers") == "on",
@@ -768,40 +743,23 @@ def index():
         }
 
         try:
-            if use_sample:
-                original_name = "sample_dirty_sales.csv"
-                sample_csv = (
-                    "Order Date , Product Category , Units Sold , Unit Revenue , Customer Region , Order Status\n"
-                    "11/20/2026 ,   electronics , 12 , 450.50 , north america , completed\n"
-                    "11/20/2026 ,   electronics , 12 , 450.50 , north america , completed\n"
-                    "2026-11-21 , Home & Kitchen , 8 ,  , Europe , shipped\n"
-                    "21/11/2026 , Apparel , 25 , 35.00 ,  , completed\n"
-                    "2026/11/22 ,   books ,  , 18.99 , asia pacific , pending\n"
-                    "11-23-2026 , Sports & Outdoors , 5 , 120.00 , North America , NULL\n"
-                    "21/11/2026 , Apparel , 25 , 35.00 ,  , completed\n"
-                    "2026-11-24 , Electronics , 4 , nan , Europe , completed\n"
-                    "11/25/2026 , Home & Kitchen , 15 , 89.99 , Latin America , \n"
-                    "2026-11-26 , Beauty & Health , 30 , 9850.00 , Asia Pacific , completed\n"
-                )
-                raw_rows = list(csv.reader(io.StringIO(sample_csv)))
+            if "data_file" not in request.files:
+                flash("No file uploaded.")
+                return redirect(url_for("index"))
+
+            file = request.files["data_file"]
+            original_name = secure_filename(file.filename)
+            ext = os.path.splitext(original_name)[1].lower()
+
+            if original_name == "" or ext not in (".csv", ".xlsx"):
+                flash("Please upload a valid .csv or .xlsx file.")
+                return redirect(url_for("index"))
+
+            if ext == ".csv":
+                content = file.stream.read().decode("utf-8-sig")
+                raw_rows = list(csv.reader(io.StringIO(content)))
             else:
-                if "data_file" not in request.files:
-                    flash("No file uploaded.")
-                    return redirect(url_for("index"))
-
-                file = request.files["data_file"]
-                original_name = secure_filename(file.filename)
-                ext = os.path.splitext(original_name)[1].lower()
-
-                if original_name == "" or ext not in (".csv", ".xlsx"):
-                    flash("Please upload a valid .csv or .xlsx file.")
-                    return redirect(url_for("index"))
-
-                if ext == ".csv":
-                    content = file.stream.read().decode("utf-8-sig")
-                    raw_rows = list(csv.reader(io.StringIO(content)))
-                else:
-                    raw_rows = read_xlsx_rows(file.stream)
+                raw_rows = read_xlsx_rows(file.stream)
 
             headers, cleaned_rows, stats, num_col_indices, raw_null_counts, cell_statuses = clean_dataset(raw_rows, options)
 

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>DataPulse — Data Cleaning & Analytics Workspace</title>
+    <title>DataPulse — CSV & Excel Cleaner & Analytics</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -11,331 +11,367 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
-    <nav class="navbar">
-        <div class="nav-inner">
-            <div class="brand">
-                <div class="brand-icon">
-                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                        <path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>
-                    </svg>
-                </div>
-                <span class="brand-name">DataPulse</span>
-                <span class="brand-badge">Data Studio</span>
-            </div>
-            <div class="nav-actions">
-                <div class="nav-status">
-                    <span class="status-dot"></span> {{ session.get('username') }}
-                </div>
-                <form method="POST" action="{{ url_for('logout') }}" style="display:inline;">
-                    <button type="submit" class="btn-secondary" style="padding: 6px 12px; font-size: 0.78rem;">Log Out</button>
-                </form>
-                <button id="themeToggle" class="theme-btn" title="Toggle Dark/Light Theme" type="button">
-                    <span id="themeIcon">☀️</span>
-                </button>
-            </div>
-        </div>
-    </nav>
-
-    <main class="container">
-        <header class="page-header">
-            <h1>Data Cleaning & Analytics Workspace</h1>
-            <p>Upload raw .csv or .xlsx datasets for custom cleaning rules, quality scoring, before/after comparison, and PDF/Excel reporting.</p>
-        </header>
-
-        {% with messages = get_flashed_messages() %}
-            {% if messages %}
-                <div class="alert">{{ messages[0] }}</div>
-            {% endif %}
-        {% endwith %}
-
-        <!-- 1. Drag & Drop Upload + Custom Cleaning Options -->
-        <section class="card">
-            <form id="uploadForm" method="POST" enctype="multipart/form-data">
-                <input type="hidden" name="use_sample" id="useSampleInput" value="0">
-
-                <div class="drop-zone" id="dropZone">
-                    <input type="file" id="data_file" name="data_file" accept=".csv,.xlsx" hidden>
-                    <div class="drop-icon">
-                        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                            <polyline points="17 8 12 3 7 8"/>
-                            <line x1="12" y1="3" x2="12" y2="15"/>
+    <div class="app-shell">
+        <!-- Left Sidebar Menu -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-top">
+                <div class="brand">
+                    <div class="brand-icon">
+                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                            <path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>
                         </svg>
                     </div>
-                    <h3 id="dropTitle">Drag & drop your CSV or Excel (.xlsx) file here, or <span class="browse-link">browse</span></h3>
-                    <p id="fileNameDisplay" class="drop-hint">Supports .csv and .xlsx up to 5 MB • Zero-dependency OpenXML parser</p>
-                </div>
-
-                <!-- Custom Cleaning Options -->
-                <div class="rules-bar">
-                    <label class="rule-check">
-                        <input type="checkbox" name="remove_duplicates" {{ 'checked' if options.remove_duplicates }}>
-                        <span>Remove Exact Duplicates</span>
-                    </label>
-                    <label class="rule-check">
-                        <input type="checkbox" name="snake_headers" {{ 'checked' if options.snake_headers }}>
-                        <span>Normalize Headers (<code>snake_case</code>)</span>
-                    </label>
-                    <label class="rule-check">
-                        <input type="checkbox" name="normalize_dates" {{ 'checked' if options.normalize_dates }}>
-                        <span>ISO Dates (<code>YYYY-MM-DD</code>)</span>
-                    </label>
-                    <label class="rule-check">
-                        <input type="checkbox" name="title_case_text" {{ 'checked' if options.title_case_text }}>
-                        <span>Title-Case Text</span>
-                    </label>
-                    <label class="rule-check">
-                        <input type="checkbox" name="cap_outliers" {{ 'checked' if options.cap_outliers }}>
-                        <span>Cap IQR Outliers</span>
-                    </label>
-                    <div class="rule-select-group">
-                        <label for="missing_strategy">Missing Values:</label>
-                        <select name="missing_strategy" id="missing_strategy" class="control-select">
-                            <option value="median" {{ 'selected' if options.missing_strategy == 'median' }}>Impute Median</option>
-                            <option value="mean" {{ 'selected' if options.missing_strategy == 'mean' }}>Impute Mean</option>
-                            <option value="drop" {{ 'selected' if options.missing_strategy == 'drop' }}>Drop Null Rows</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="upload-actions">
-                    <button type="button" id="sampleBtn" class="btn-secondary">
-                        Try Sample Dirty Dataset
-                    </button>
-                    <button type="submit" class="btn-primary">
-                        Run Cleaning Pipeline
-                    </button>
-                </div>
-            </form>
-        </section>
-
-        {% if stats %}
-        <!-- 2. KPI Summary Cards -->
-        <section class="kpi-grid">
-            <div class="kpi-card">
-                <div class="kpi-top">
-                    <span class="kpi-label">Data Health Score</span>
-                    <span class="kpi-pill pill-emerald">Quality</span>
-                </div>
-                <div class="kpi-value mono">{{ stats.raw_quality_score }}% <span class="arrow">&rarr;</span> {{ stats.quality_score }}%</div>
-                <span class="kpi-sub">Completeness & uniqueness index</span>
-            </div>
-
-            <div class="kpi-card">
-                <div class="kpi-top">
-                    <span class="kpi-label">Row Retention</span>
-                    <span class="kpi-pill pill-indigo">Rows</span>
-                </div>
-                <div class="kpi-value mono">{{ stats.rows_before }} <span class="arrow">&rarr;</span> {{ stats.rows_after }}</div>
-                <span class="kpi-sub">Cleaned dataset volume</span>
-            </div>
-
-            <div class="kpi-card">
-                <div class="kpi-top">
-                    <span class="kpi-label">Duplicates Purged</span>
-                    <span class="kpi-pill pill-amber">Dedup</span>
-                </div>
-                <div class="kpi-value mono">{{ stats.duplicates_removed }}</div>
-                <span class="kpi-sub">Exact row matches removed</span>
-            </div>
-
-            <div class="kpi-card">
-                <div class="kpi-top">
-                    <span class="kpi-label">Nulls & Outliers Fixed</span>
-                    <span class="kpi-pill pill-cyan">Sanitized</span>
-                </div>
-                <div class="kpi-value mono">{{ stats.missing_values_filled + stats.outliers_capped }}</div>
-                <span class="kpi-sub">{{ stats.missing_values_filled }} imputed • {{ stats.outliers_capped }} outliers capped</span>
-            </div>
-        </section>
-
-        <!-- 3. Advanced Data Visualization + Exports (.CSV, .XLSX, .PDF) -->
-        <section class="results-grid">
-            <div class="card">
-                <div class="card-header">
                     <div>
-                        <h2>Advanced Data Visualization</h2>
-                        <p class="card-subtitle">Interactive multi-axis & chart-type explorer</p>
+                        <span class="brand-name">DataPulse</span>
+                        <span class="brand-badge">Studio</span>
                     </div>
-                    <div class="export-group">
-                        <a href="{{ url_for('download_file', filename=cleaned_csv) }}" class="btn-download">.CSV</a>
-                        <a href="{{ url_for('download_file', filename=cleaned_xlsx) }}" class="btn-download btn-xlsx">.XLSX</a>
-                        {% if current_run_id %}
-                        <a href="{{ url_for('export_pdf', run_id=current_run_id) }}" class="btn-download btn-pdf">.PDF Report</a>
+                </div>
+
+                <nav class="sidebar-nav">
+                    <p class="nav-group-label">Workspace</p>
+                    <a href="#upload-section" class="side-link active">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                        </svg>
+                        <span>Upload & Rules</span>
+                    </a>
+
+                    {% if stats %}
+                    <a href="#kpi-section" class="side-link">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                        </svg>
+                        <span>Quality KPIs</span>
+                    </a>
+                    <a href="#analytics-section" class="side-link">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+                        </svg>
+                        <span>Visual Explorer</span>
+                    </a>
+                    <a href="#diff-section" class="side-link">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/>
+                        </svg>
+                        <span>Before / After Diff</span>
+                    </a>
+                    <a href="#profile-section" class="side-link">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                        </svg>
+                        <span>Column Profile</span>
+                    </a>
+                    {% endif %}
+
+                    <a href="#history-section" class="side-link">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
+                        </svg>
+                        <span>SQL Audit Trail</span>
+                    </a>
+                </nav>
+            </div>
+
+            <div class="sidebar-footer">
+                <div class="sidebar-user">
+                    <span class="status-dot"></span>
+                    <span class="user-name">{{ session.get('username') }}</span>
+                    <button id="themeToggle" class="theme-btn" title="Toggle Dark/Light Theme" type="button">
+                        <span id="themeIcon">☀️</span>
+                    </button>
+                </div>
+                <form method="POST" action="{{ url_for('logout') }}">
+                    <button type="submit" class="btn-secondary" style="width: 100%; text-align: center; padding: 8px 12px; font-size: 0.82rem;">
+                        Log Out
+                    </button>
+                </form>
+            </div>
+        </aside>
+
+        <!-- Main Workspace Content -->
+        <div class="workspace-main">
+            <div class="mobile-topbar">
+                <button type="button" id="sidebarToggle" class="theme-btn" aria-label="Toggle Menu">☰</button>
+                <span class="brand-name">DataPulse Studio</span>
+            </div>
+
+            <main class="container">
+                <header class="page-header" id="upload-section">
+                    <h1>Data Cleaning & Analytics Workspace</h1>
+                    <p>Upload raw .csv or .xlsx datasets for configurable deduplication, date & outlier normalization, EDA profiling, and visual reporting.</p>
+                </header>
+
+                {% with messages = get_flashed_messages() %}
+                    {% if messages %}
+                        <div class="alert">{{ messages[0] }}</div>
+                    {% endif %}
+                {% endwith %}
+
+                <!-- Upload & Configurable Rules Card -->
+                <section class="card">
+                    <form id="uploadForm" method="POST" enctype="multipart/form-data">
+                        <div class="drop-zone" id="dropZone">
+                            <input type="file" id="data_file" name="data_file" accept=".csv,.xlsx" required hidden>
+                            <div class="drop-icon">
+                                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                    <polyline points="17 8 12 3 7 8"/>
+                                    <line x1="12" y1="3" x2="12" y2="15"/>
+                                </svg>
+                            </div>
+                            <h3 id="dropTitle">Drag & drop your CSV or Excel (.xlsx) file here, or <span class="browse-link">browse</span></h3>
+                            <p id="fileNameDisplay" class="drop-hint">Supports .csv and .xlsx up to 5 MB • Zero-dependency OpenXML parser</p>
+                        </div>
+
+                        <div class="rules-bar">
+                            <label class="rule-check">
+                                <input type="checkbox" name="remove_duplicates" {{ 'checked' if options.remove_duplicates }}>
+                                <span>Remove Exact Duplicates</span>
+                            </label>
+                            <label class="rule-check">
+                                <input type="checkbox" name="snake_headers" {{ 'checked' if options.snake_headers }}>
+                                <span>Normalize Headers (<code>snake_case</code>)</span>
+                            </label>
+                            <label class="rule-check">
+                                <input type="checkbox" name="normalize_dates" {{ 'checked' if options.normalize_dates }}>
+                                <span>ISO Dates (<code>YYYY-MM-DD</code>)</span>
+                            </label>
+                            <label class="rule-check">
+                                <input type="checkbox" name="title_case_text" {{ 'checked' if options.title_case_text }}>
+                                <span>Title-Case Text</span>
+                            </label>
+                            <label class="rule-check">
+                                <input type="checkbox" name="cap_outliers" {{ 'checked' if options.cap_outliers }}>
+                                <span>Cap IQR Outliers</span>
+                            </label>
+                            <div class="rule-select-group">
+                                <label for="missing_strategy">Missing Values:</label>
+                                <select name="missing_strategy" id="missing_strategy" class="control-select">
+                                    <option value="median" {{ 'selected' if options.missing_strategy == 'median' }}>Impute Median</option>
+                                    <option value="mean" {{ 'selected' if options.missing_strategy == 'mean' }}>Impute Mean</option>
+                                    <option value="drop" {{ 'selected' if options.missing_strategy == 'drop' }}>Drop Null Rows</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="upload-actions">
+                            <button type="submit" class="btn-primary">
+                                Run Cleaning Pipeline
+                            </button>
+                        </div>
+                    </form>
+                </section>
+
+                {% if stats %}
+                <!-- KPI Cards -->
+                <section class="kpi-grid" id="kpi-section">
+                    <div class="kpi-card">
+                        <div class="kpi-top">
+                            <span class="kpi-label">Data Health Score</span>
+                            <span class="kpi-pill pill-emerald">Quality</span>
+                        </div>
+                        <div class="kpi-value mono">{{ stats.raw_quality_score }}% <span class="arrow">&rarr;</span> {{ stats.quality_score }}%</div>
+                        <span class="kpi-sub">Completeness & uniqueness index</span>
+                    </div>
+
+                    <div class="kpi-card">
+                        <div class="kpi-top">
+                            <span class="kpi-label">Row Retention</span>
+                            <span class="kpi-pill pill-indigo">Rows</span>
+                        </div>
+                        <div class="kpi-value mono">{{ stats.rows_before }} <span class="arrow">&rarr;</span> {{ stats.rows_after }}</div>
+                        <span class="kpi-sub">Cleaned dataset volume</span>
+                    </div>
+
+                    <div class="kpi-card">
+                        <div class="kpi-top">
+                            <span class="kpi-label">Duplicates Purged</span>
+                            <span class="kpi-pill pill-amber">Dedup</span>
+                        </div>
+                        <div class="kpi-value mono">{{ stats.duplicates_removed }}</div>
+                        <span class="kpi-sub">Exact row matches removed</span>
+                    </div>
+
+                    <div class="kpi-card">
+                        <div class="kpi-top">
+                            <span class="kpi-label">Nulls & Outliers Fixed</span>
+                            <span class="kpi-pill pill-cyan">Sanitized</span>
+                        </div>
+                        <div class="kpi-value mono">{{ stats.missing_values_filled + stats.outliers_capped }}</div>
+                        <span class="kpi-sub">{{ stats.missing_values_filled }} imputed • {{ stats.outliers_capped }} outliers capped</span>
+                    </div>
+                </section>
+
+                <!-- Interactive Chart & Before/After Diff Preview -->
+                <section class="results-grid" id="analytics-section">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Interactive Visual Explorer</h2>
+                                <p class="card-subtitle">Switch dimensions, metrics, and chart styles</p>
+                            </div>
+                            <div class="export-group">
+                                <a href="{{ url_for('download_file', filename=cleaned_csv) }}" class="btn-download">.CSV</a>
+                                <a href="{{ url_for('download_file', filename=cleaned_xlsx) }}" class="btn-download btn-xlsx">.XLSX</a>
+                                {% if current_run_id %}
+                                <a href="{{ url_for('export_pdf', run_id=current_run_id) }}" class="btn-secondary" style="padding: 6px 11px; font-size: 0.78rem;">.PDF Report</a>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        <div class="chart-controls">
+                            <select id="chartXSelect" class="control-select" title="X-Axis Category"></select>
+                            <select id="chartYSelect" class="control-select" title="Y-Axis Metric"></select>
+                            <select id="chartTypeSelect" class="control-select" title="Chart Type">
+                                <option value="bar" selected>Bar Chart</option>
+                                <option value="line">Line Chart</option>
+                                <option value="doughnut">Doughnut Chart</option>
+                                <option value="polarArea">Polar Area</option>
+                            </select>
+                        </div>
+
+                        <div class="chart-container">
+                            <canvas id="analyticsChart" data-payload='{{ chart_payload | tojson }}'></canvas>
+                        </div>
+                    </div>
+
+                    <div class="card" id="diff-section">
+                        <div class="card-header">
+                            <div>
+                                <h2>Before vs. After Diff Preview</h2>
+                                <p class="card-subtitle">Search, paginate, and compare raw vs. cleaned cells</p>
+                            </div>
+                            <div class="tab-switch">
+                                <button type="button" class="tab-btn active" data-target="cleanedView">Cleaned</button>
+                                <button type="button" class="tab-btn" data-target="rawView">Raw Input</button>
+                            </div>
+                        </div>
+
+                        <div class="table-toolbar">
+                            <input type="text" id="tableSearchInput" class="control-select" placeholder="Search rows..." style="flex: 1;">
+                            <div class="pagination-controls">
+                                <button type="button" id="prevPageBtn" class="btn-secondary" style="padding: 5px 10px;">&larr;</button>
+                                <span id="tablePageInfo" class="text-muted mono" style="font-size: 0.78rem;">Page 1/1</span>
+                                <button type="button" id="nextPageBtn" class="btn-secondary" style="padding: 5px 10px;">&rarr;</button>
+                            </div>
+                        </div>
+
+                        <div id="cleanedView" class="table-wrapper">
+                            {{ cleaned_table | safe }}
+                        </div>
+                        <div id="rawView" class="table-wrapper" style="display: none;">
+                            {{ raw_table | safe }}
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Column-Level EDA Profiling Card -->
+                {% if column_profile %}
+                <section class="card" id="profile-section">
+                    <div class="card-header">
+                        <div>
+                            <h2>Column-Level Data Profile (EDA Summary)</h2>
+                            <p class="card-subtitle">Detected types, missing counts, cardinality, and numeric distributions</p>
+                        </div>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Column Name</th>
+                                    <th>Detected Type</th>
+                                    <th>Nulls Found</th>
+                                    <th>Unique Values</th>
+                                    <th>Min</th>
+                                    <th>Max</th>
+                                    <th>Mean</th>
+                                    <th>Median</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for col in column_profile %}
+                                <tr>
+                                    <td class="fw-medium mono">{{ col.name }}</td>
+                                    <td>
+                                        <span class="kpi-pill {{ 'pill-indigo' if col.dtype == 'Numeric' else 'pill-cyan' }}">
+                                            {{ col.dtype }}
+                                        </span>
+                                    </td>
+                                    <td class="mono">{{ col.nulls }}</td>
+                                    <td class="mono">{{ col.unique }}</td>
+                                    <td class="mono">{{ col.min }}</td>
+                                    <td class="mono">{{ col.max }}</td>
+                                    <td class="mono">{{ col.mean }}</td>
+                                    <td class="mono">{{ col.median }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+                {% endif %}
+                {% endif %}
+
+                <!-- SQLite Audit Logs -->
+                <section class="card" id="history-section">
+                    <div class="card-header">
+                        <div>
+                            <h2>Private SQLite Audit Trail</h2>
+                            <p class="card-subtitle">User-isolated log of preprocessing runs</p>
+                        </div>
+                        {% if history %}
+                        <form method="POST" action="{{ url_for('clear_history') }}" onsubmit="return confirm('Delete all of your audit logs and exported files?');">
+                            <button type="submit" class="btn-danger">Clear My History</button>
+                        </form>
                         {% endif %}
                     </div>
-                </div>
 
-                <div class="chart-controls">
-                    <select id="chartXSelect" class="control-select" title="X-Axis Category"></select>
-                    <select id="chartYSelect" class="control-select" title="Y-Axis Metric"></select>
-                    <select id="chartTypeSelect" class="control-select" title="Chart Type">
-                        <option value="bar" selected>Bar Chart</option>
-                        <option value="line">Line Chart</option>
-                        <option value="doughnut">Doughnut Chart</option>
-                        <option value="polarArea">Polar Area Chart</option>
-                    </select>
-                </div>
-
-                <div class="chart-container">
-                    <canvas id="analyticsChart" data-payload='{{ chart_payload | tojson }}'></canvas>
-                </div>
-            </div>
-
-            <!-- 4. Before & After Comparison + Advanced Searchable/Paginated Table -->
-            <div class="card">
-                <div class="card-header">
-                    <div>
-                        <h2>Before & After Comparison</h2>
-                        <p class="card-subtitle">
-                            <span class="legend-dot legend-imputed"></span> Imputed
-                            <span class="legend-dot legend-modified" style="margin-left: 8px;"></span> Standardized / Capped
-                        </p>
+                    {% if history %}
+                    <div class="table-wrapper">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Run ID</th>
+                                    <th>Source File</th>
+                                    <th>Rows (In / Out)</th>
+                                    <th>Duplicates</th>
+                                    <th>Nulls / Outliers</th>
+                                    <th>Timestamp</th>
+                                    <th>Exports</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in history %}
+                                <tr>
+                                    <td><span class="id-tag mono">#{{ row.id }}</span></td>
+                                    <td class="fw-medium">{{ row.original_filename }}</td>
+                                    <td class="mono">{{ row.rows_before }} &rarr; <strong>{{ row.rows_after }}</strong></td>
+                                    <td class="mono">{{ row.duplicates_removed }}</td>
+                                    <td class="mono">{{ row.missing_values_filled }} / {{ row.outliers_capped or 0 }}</td>
+                                    <td class="text-muted mono">{{ row.processed_at }}</td>
+                                    <td class="export-links">
+                                        <a class="table-link" href="{{ url_for('download_file', filename=row.cleaned_filename) }}">CSV</a>
+                                        {% if row.cleaned_xlsx %}
+                                        <span class="text-muted">•</span>
+                                        <a class="table-link" href="{{ url_for('download_file', filename=row.cleaned_xlsx) }}">XLSX</a>
+                                        {% endif %}
+                                        <span class="text-muted">•</span>
+                                        <a class="table-link" href="{{ url_for('export_pdf', run_id=row.id) }}">PDF</a>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
                     </div>
-                    <div class="tab-switch">
-                        <button type="button" class="tab-btn active" data-target="cleanedView">Cleaned</button>
-                        <button type="button" class="tab-btn" data-target="rawView">Raw Input</button>
+                    {% else %}
+                    <div class="empty-state">
+                        <p>No pipeline runs recorded yet. Upload a CSV or Excel file above to generate your first audit log.</p>
                     </div>
-                </div>
-
-                <!-- Advanced Table Search & Page Controls -->
-                <div class="table-toolbar">
-                    <input type="text" id="tableSearchInput" class="table-search" placeholder="Filter rows by keyword...">
-                    <div class="pagination-controls">
-                        <span id="tablePageInfo" class="text-muted mono" style="font-size: 0.78rem;">Page 1</span>
-                        <button type="button" id="prevPageBtn" class="page-btn">&larr;</button>
-                        <button type="button" id="nextPageBtn" class="page-btn">&rarr;</button>
-                    </div>
-                </div>
-
-                <div id="cleanedView" class="table-wrapper">
-                    {{ cleaned_table | safe }}
-                </div>
-                <div id="rawView" class="table-wrapper" style="display: none;">
-                    {{ raw_table | safe }}
-                </div>
-            </div>
-        </section>
-
-        <!-- 5. Data Quality Report (Column-Level EDA & Completeness) -->
-        {% if column_profile %}
-        <section class="card">
-            <div class="card-header">
-                <div>
-                    <h2>Data Quality Report & Column Profile</h2>
-                    <p class="card-subtitle">Completeness bars, detected schema types, null counts, and distribution metrics</p>
-                </div>
-                {% if current_run_id %}
-                <a href="{{ url_for('export_pdf', run_id=current_run_id) }}" class="btn-secondary" style="padding: 7px 14px; font-size: 0.8rem;">
-                    Download PDF Report
-                </a>
-                {% endif %}
-            </div>
-            <div class="table-wrapper">
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>Column Name</th>
-                            <th>Type</th>
-                            <th>Raw Completeness</th>
-                            <th>Nulls Fixed</th>
-                            <th>Unique</th>
-                            <th>Min</th>
-                            <th>Max</th>
-                            <th>Mean</th>
-                            <th>Median</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for col in column_profile %}
-                        <tr>
-                            <td class="fw-medium mono">{{ col.name }}</td>
-                            <td>
-                                <span class="kpi-pill {{ 'pill-indigo' if col.dtype == 'Numeric' else 'pill-cyan' }}">
-                                    {{ col.dtype }}
-                                </span>
-                            </td>
-                            <td>
-                               <div class="quality-bar-wrap">
-    <div class="quality-bar"><div class="quality-fill" data-width="{{ col.completeness }}"></div></div>
-    <span class="mono" style="font-size: 0.76rem;">{{ col.completeness }}%</span>
-</div>
-                            </td>
-                            <td class="mono">{{ col.nulls }}</td>
-                            <td class="mono">{{ col.unique }}</td>
-                            <td class="mono">{{ col.min }}</td>
-                            <td class="mono">{{ col.max }}</td>
-                            <td class="mono">{{ col.mean }}</td>
-                            <td class="mono">{{ col.median }}</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </section>
-        {% endif %}
-        {% endif %}
-
-        <!-- 6. Private SQLite Audit History -->
-        <section class="card">
-            <div class="card-header">
-                <div>
-                    <h2>Private SQLite Audit Trail</h2>
-                    <p class="card-subtitle">User-isolated history with CSV, Excel, and PDF report downloads</p>
-                </div>
-                {% if history %}
-                <form method="POST" action="{{ url_for('clear_history') }}" onsubmit="return confirm('Delete all of your audit logs and exported files?');">
-                    <button type="submit" class="btn-danger">Clear My History</button>
-                </form>
-                {% endif %}
-            </div>
-
-            {% if history %}
-            <div class="table-wrapper">
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>Run ID</th>
-                            <th>Source File</th>
-                            <th>Quality</th>
-                            <th>Rows (In / Out)</th>
-                            <th>Duplicates</th>
-                            <th>Nulls / Outliers</th>
-                            <th>Timestamp</th>
-                            <th>Downloads</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for row in history %}
-                        <tr>
-                            <td><span class="id-tag mono">#{{ row.id }}</span></td>
-                            <td class="fw-medium">{{ row.original_filename }}</td>
-                            <td class="mono">{{ row.quality_score or 100 }}% &rarr; 100%</td>
-                            <td class="mono">{{ row.rows_before }} &rarr; <strong>{{ row.rows_after }}</strong></td>
-                            <td class="mono">{{ row.duplicates_removed }}</td>
-                            <td class="mono">{{ row.missing_values_filled }} / {{ row.outliers_capped or 0 }}</td>
-                            <td class="text-muted mono">{{ row.processed_at }}</td>
-                            <td class="export-links">
-                                <a class="table-link" href="{{ url_for('download_file', filename=row.cleaned_filename) }}">CSV</a>
-                                {% if row.cleaned_xlsx %}
-                                <span class="text-muted">•</span>
-                                <a class="table-link" href="{{ url_for('download_file', filename=row.cleaned_xlsx) }}">XLSX</a>
-                                {% endif %}
-                                <span class="text-muted">•</span>
-                                <a class="table-link" href="{{ url_for('export_pdf', run_id=row.id) }}">PDF</a>
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-            {% else %}
-            <div class="empty-state">
-                <p>No pipeline runs recorded yet. Upload a file or click <strong>Try Sample Dirty Dataset</strong> above.</p>
-            </div>
-            {% endif %}
-        </section>
-    </main>
+                    {% endif %}
+                </section>
+            </main>
+        </div>
+    </div>
 
     <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>

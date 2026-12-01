@@ -1,5 +1,23 @@
 document.addEventListener("DOMContentLoaded", function () {
     // 1. Dark / Light Mode Toggle
+    // Sidebar active link & mobile drawer toggle
+    const sidebar = document.getElementById("sidebar");
+    const sidebarToggle = document.getElementById("sidebarToggle");
+    const sideLinks = document.querySelectorAll(".side-link");
+
+    if (sidebarToggle && sidebar) {
+        sidebarToggle.addEventListener("click", () => {
+            sidebar.classList.toggle("open");
+        });
+    }
+
+    sideLinks.forEach((link) => {
+        link.addEventListener("click", () => {
+            sideLinks.forEach((l) => l.classList.remove("active"));
+            link.classList.add("active");
+            if (sidebar) sidebar.classList.remove("open");
+        });
+    });
     const htmlEl = document.documentElement;
     const themeToggle = document.getElementById("themeToggle");
     const themeIcon = document.getElementById("themeIcon");
