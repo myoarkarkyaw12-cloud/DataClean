@@ -1,48 +1,62 @@
 document.addEventListener("DOMContentLoaded", function () {
-    // 1. Dark / Light Mode Toggle
-    // Sidebar active link & mobile drawer toggle
+    // 1. 1-to-1 Sidebar Tab -> Single Output Panel Switcher & Mobile Drawer
     const sidebar = document.getElementById("sidebar");
     const sidebarToggle = document.getElementById("sidebarToggle");
-    const sideLinks = document.querySelectorAll(".side-link");
+    const sideLinks = document.querySelectorAll(".side-link[data-panel]");
+    const outputPanels = document.querySelectorAll(".output-panel");
 
     if (sidebarToggle && sidebar) {
-        sidebarToggle.addEventListener("click", () => {
-            sidebar.classList.toggle("open");
-        });
+        sidebarToggle.addEventListener("click", () => sidebar.classList.toggle("open"));
     }
 
-    sideLinks.forEach((link) => {
-        link.addEventListener("click", () => {
-            sideLinks.forEach((l) => l.classList.remove("active"));
-            link.classList.add("active");
+    function activatePanel(panelId) {
+        sideLinks.forEach((btn) => {
+            btn.classList.toggle("active", btn.dataset.panel === panelId);
+        });
+        outputPanels.forEach((panel) => {
+            panel.classList.toggle("active", panel.id === panelId);
+        });
+        if (panelId === "panel-visual" && typeof Chart !== "undefined") {
+            window.dispatchEvent(new Event("resize"));
+        }
+    }
+
+    sideLinks.forEach((btn) => {
+        btn.addEventListener("click", () => {
+            activatePanel(btn.dataset.panel);
             if (sidebar) sidebar.classList.remove("open");
         });
     });
-    const htmlEl = document.documentElement;
-    const themeToggle = document.getElementById("themeToggle");
-    const themeIcon = document.getElementById("themeIcon");
-    const savedTheme = localStorage.getItem("datapulse_theme") || "dark";
 
-    htmlEl.setAttribute("data-theme", savedTheme);
-    if (themeIcon) themeIcon.textContent = savedTheme === "dark" ? "☀️" : "🌙";
-
-    if (themeToggle) {
-        themeToggle.addEventListener("click", () => {
-            const nextTheme = htmlEl.getAttribute("data-theme") === "dark" ? "light" : "dark";
-            htmlEl.setAttribute("data-theme", nextTheme);
-            localStorage.setItem("datapulse_theme", nextTheme);
-            themeIcon.textContent = nextTheme === "dark" ? "☀️" : "🌙";
-        });
+    // Keep Settings tab active after saving Profile or Password
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get("tab") === "settings") {
+        activatePanel("panel-settings");
     }
 
-    // 2. Drag & Drop Upload + Sample Dataset Trigger
-    const uploadForm = document.getElementById("uploadForm");
+    // 2. Drag & Drop Upload + Light Up "Run" Button Only When File Is Input
     const dropZone = document.getElementById("dropZone");
     const fileInput = document.getElementById("data_file");
     const dropTitle = document.getElementById("dropTitle");
     const fileNameDisplay = document.getElementById("fileNameDisplay");
-    const sampleBtn = document.getElementById("sampleBtn");
-    const useSampleInput = document.getElementById("useSampleInput");
+    const runBtn = document.getElementById("runBtn");
+
+    function updateFileLabel(file) {
+        const sizeKB = (file.size / 1024).toFixed(1);
+        if (dropTitle) dropTitle.textContent = file.name;
+        if (fileNameDisplay) fileNameDisplay.textContent = `Ready • ${sizeKB} KB • Click "Run"`;
+        if (runBtn) {
+            runBtn.disabled = false;
+            runBtn.classList.add("is-ready");
+        }
+    }
+
+    function resetFileLabel() {
+        if (runBtn) {
+            runBtn.disabled = true;
+            runBtn.classList.remove("is-ready");
+        }
+    }
 
     if (dropZone && fileInput) {
         dropZone.addEventListener("click", () => fileInput.click());
@@ -61,205 +75,173 @@ document.addEventListener("DOMContentLoaded", function () {
             dropZone.classList.remove("dragover");
             if (e.dataTransfer.files.length > 0) {
                 fileInput.files = e.dataTransfer.files;
-                useSampleInput.value = "0";
                 updateFileLabel(e.dataTransfer.files[0]);
             }
         });
 
         fileInput.addEventListener("change", () => {
             if (fileInput.files.length > 0) {
-                useSampleInput.value = "0";
                 updateFileLabel(fileInput.files[0]);
+            } else {
+                resetFileLabel();
             }
         });
-
-        function updateFileLabel(file) {
-            const sizeKB = (file.size / 1024).toFixed(1);
-            dropTitle.textContent = file.name;
-            fileNameDisplay.textContent = `Ready • ${sizeKB} KB • Click "Run Cleaning Pipeline"`;
-        }
     }
 
-    if (sampleBtn && uploadForm && useSampleInput) {
-        sampleBtn.addEventListener("click", () => {
-            useSampleInput.value = "1";
-            uploadForm.submit();
-        });
-    }
-
-    // 3. Before & After Comparison Tabs + Searchable Paginated Data Table
-    let activeTableId = "cleanedDataTable";
-    let currentPage = 1;
-    const rowsPerPage = 8;
-
-    const searchInput = document.getElementById("tableSearchInput");
-    const prevBtn = document.getElementById("prevPageBtn");
-    const nextBtn = document.getElementById("nextPageBtn");
-    const pageInfo = document.getElementById("tablePageInfo");
-    const tabBtns = document.querySelectorAll(".tab-btn");
-
-    function updateTablePagination() {
-        const table = document.getElementById(activeTableId);
-        if (!table) return;
-
-        const query = (searchInput ? searchInput.value : "").toLowerCase().trim();
-        const allRows = Array.from(table.querySelectorAll("tbody tr"));
-
-        const matchedRows = allRows.filter((tr) =>
-            tr.textContent.toLowerCase().includes(query)
-        );
-
-        const totalPages = Math.max(1, Math.ceil(matchedRows.length / rowsPerPage));
-        if (currentPage > totalPages) currentPage = totalPages;
-
-        const startIdx = (currentPage - 1) * rowsPerPage;
-        const endIdx = startIdx + rowsPerPage;
-
-        allRows.forEach((tr) => (tr.style.display = "none"));
-        matchedRows.slice(startIdx, endIdx).forEach((tr) => (tr.style.display = ""));
-
-        if (pageInfo) pageInfo.textContent = `Page ${currentPage}/${totalPages}`;
-        if (prevBtn) prevBtn.disabled = currentPage <= 1;
-        if (nextBtn) nextBtn.disabled = currentPage >= totalPages;
-    }
-
-    if (tabBtns.length > 0) {
-        tabBtns.forEach((btn) => {
-            btn.addEventListener("click", () => {
-                tabBtns.forEach((b) => b.classList.remove("active"));
-                btn.classList.add("active");
-                const target = btn.dataset.target;
-                document.getElementById("cleanedView").style.display = target === "cleanedView" ? "block" : "none";
-                document.getElementById("rawView").style.display = target === "rawView" ? "block" : "none";
-                activeTableId = target === "cleanedView" ? "cleanedDataTable" : "rawDataTable";
-                currentPage = 1;
-                updateTablePagination();
-            });
-        });
-
-        if (searchInput) {
-            searchInput.addEventListener("input", () => {
-                currentPage = 1;
-                updateTablePagination();
-            });
-        }
-        if (prevBtn) {
-            prevBtn.addEventListener("click", () => {
-                if (currentPage > 1) {
-                    currentPage--;
-                    updateTablePagination();
-                }
-            });
-        }
-        if (nextBtn) {
-            nextBtn.addEventListener("click", () => {
-                currentPage++;
-                updateTablePagination();
-            });
-        }
-        updateTablePagination();
-    }
-
-    // 4. Advanced Data Visualization (Chart.js Multi-Axis & Chart Type Explorer)
+    // 3. Interactive Visual Explorer (Chart.js)
     const chartCanvas = document.getElementById("analyticsChart");
     const xSelect = document.getElementById("chartXSelect");
     const ySelect = document.getElementById("chartYSelect");
     const typeSelect = document.getElementById("chartTypeSelect");
-    let chartInstance = null;
 
-    if (chartCanvas && chartCanvas.dataset.payload) {
+    if (chartCanvas && chartCanvas.dataset.payload && typeof Chart !== "undefined") {
         const payload = JSON.parse(chartCanvas.dataset.payload);
+        let activeChart = null;
 
-        payload.cat_cols.forEach((col) => {
-            const opt = document.createElement("option");
-            opt.value = col;
-            opt.textContent = `Group By: ${col}`;
-            if (col === payload.default_x) opt.selected = true;
-            xSelect.appendChild(opt);
-        });
-
-        payload.num_cols.forEach((col) => {
-            const opt = document.createElement("option");
-            opt.value = col;
-            opt.textContent = `Metric: Sum of ${col}`;
-            if (col === payload.default_y) opt.selected = true;
-            ySelect.appendChild(opt);
-        });
-        const countOpt = document.createElement("option");
-        countOpt.value = "__count__";
-        countOpt.textContent = "Metric: Record Count";
-        if (payload.default_y === "__count__") countOpt.selected = true;
-        ySelect.appendChild(countOpt);
-
-        function renderChart() {
-            const xCol = xSelect.value;
-            const yCol = ySelect.value;
-            const chartType = typeSelect.value;
-
-            const totals = {};
-            payload.records.forEach((row) => {
-                const key = String(row[xCol] ?? "Unknown");
-                const val = yCol === "__count__" ? 1 : (parseFloat(row[yCol]) || 0);
-                totals[key] = (totals[key] || 0) + val;
+        if (xSelect && ySelect && payload.records && payload.records.length > 0) {
+            const xCols = payload.cat_cols && payload.cat_cols.length ? payload.cat_cols : payload.headers;
+            xCols.forEach((col) => {
+                const opt = document.createElement("option");
+                opt.value = col;
+                opt.textContent = col.replace(/_/g, " ");
+                if (col === payload.default_x) opt.selected = true;
+                xSelect.appendChild(opt);
             });
 
-            const entries = Object.entries(totals).slice(0, 12);
-            const labels = entries.map(([k]) => k);
-            const values = entries.map(([, v]) => Math.round(v * 100) / 100);
-            const metricLabel = yCol === "__count__"
-                ? `Record Count by ${xCol}`
-                : `Total ${yCol} by ${xCol}`;
+            const countOpt = document.createElement("option");
+            countOpt.value = "__count__";
+            countOpt.textContent = "Row Count";
+            ySelect.appendChild(countOpt);
 
-            if (chartInstance) chartInstance.destroy();
+            (payload.num_cols || []).forEach((col) => {
+                const opt = document.createElement("option");
+                opt.value = col;
+                opt.textContent = `Sum of ${col.replace(/_/g, " ")}`;
+                if (col === payload.default_y) opt.selected = true;
+                ySelect.appendChild(opt);
+            });
 
-            const palette = [
-                "#6366f1", "#8b5cf6", "#10b981", "#06b6d4",
-                "#f59e0b", "#ec4899", "#3b82f6", "#14b8a6"
-            ];
-            const isRadial = chartType === "doughnut" || chartType === "polarArea";
+            function renderExplorerChart() {
+                const xKey = xSelect.value;
+                const yKey = ySelect.value;
+                const chartType = typeSelect ? typeSelect.value : "bar";
 
-            chartInstance = new Chart(chartCanvas, {
-                type: chartType,
-                data: {
-                    labels: labels,
-                    datasets: [{
-                        label: metricLabel,
-                        data: values,
-                        backgroundColor: isRadial ? palette : "rgba(99, 102, 241, 0.85)",
-                        borderColor: isRadial ? "#111827" : "#818cf8",
-                        borderWidth: chartType === "line" ? 2.5 : 1,
-                        borderRadius: chartType === "bar" ? 8 : 0,
-                        tension: 0.35,
-                        fill: chartType === "line"
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: {
-                            display: true,
-                            labels: { color: "#94a3b8", font: { family: "Inter", size: 12 } }
-                        }
+                const grouped = {};
+                payload.records.forEach((row) => {
+                    const label = String(row[xKey] ?? "Unknown");
+                    const addVal = yKey === "__count__" ? 1 : (parseFloat(row[yKey]) || 0);
+                    grouped[label] = (grouped[label] || 0) + addVal;
+                });
+
+                const entries = Object.entries(grouped).slice(0, 12);
+                const labels = entries.map(([k]) => k);
+                const values = entries.map(([, v]) => Math.round(v * 100) / 100);
+
+                const palette = [
+                    "#3b82f6", "#10b981", "#06b6d4", "#6366f1",
+                    "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6"
+                ];
+
+                if (activeChart) activeChart.destroy();
+
+                activeChart = new Chart(chartCanvas, {
+                    type: chartType,
+                    data: {
+                        labels: labels,
+                        datasets: [{
+                            label: yKey === "__count__" ? `Count by ${xKey}` : `${yKey} by ${xKey}`,
+                            data: values,
+                            backgroundColor: chartType === "line" ? "rgba(59, 130, 246, 0.25)" : palette,
+                            borderColor: "#60a5fa",
+                            borderWidth: 2,
+                            borderRadius: chartType === "bar" ? 6 : 0,
+                            tension: 0.3,
+                            fill: chartType === "line"
+                        }]
                     },
-                    scales: isRadial ? {} : {
-                        x: {
-                            grid: { display: false },
-                            ticks: { color: "#94a3b8", font: { family: "Inter", size: 12 } }
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                display: chartType === "doughnut" || chartType === "polarArea",
+                                labels: { color: "#9bb3d6" }
+                            }
                         },
-                        y: {
-                            beginAtZero: true,
-                            grid: { color: "rgba(148, 163, 184, 0.12)" },
-                            ticks: { color: "#94a3b8", font: { family: "JetBrains Mono", size: 11 } }
-                        }
+                        scales: (chartType === "bar" || chartType === "line") ? {
+                            x: { ticks: { color: "#9bb3d6" }, grid: { display: false } },
+                            y: { beginAtZero: true, ticks: { color: "#9bb3d6" }, grid: { color: "rgba(125, 179, 255, 0.12)" } }
+                        } : {}
                     }
-                }
-            });
-        }
+                });
+            }
 
-        xSelect.addEventListener("change", renderChart);
-        ySelect.addEventListener("change", renderChart);
-        typeSelect.addEventListener("change", renderChart);
-        renderChart();
+            xSelect.addEventListener("change", renderExplorerChart);
+            ySelect.addEventListener("change", renderExplorerChart);
+            if (typeSelect) typeSelect.addEventListener("change", renderExplorerChart);
+            renderExplorerChart();
+        }
     }
+
+    // 4. Before / After Diff Tab Switcher, Search & Pagination
+    const tabBtns = document.querySelectorAll(".tab-btn");
+    const cleanedView = document.getElementById("cleanedView");
+    const rawView = document.getElementById("rawView");
+    const searchInput = document.getElementById("tableSearchInput");
+    const prevBtn = document.getElementById("prevPageBtn");
+    const nextBtn = document.getElementById("nextPageBtn");
+    const pageInfo = document.getElementById("tablePageInfo");
+    let currentPage = 1;
+    const rowsPerPage = 8;
+
+    function updateTablePagination() {
+        const activeWrapper = (rawView && rawView.style.display !== "none") ? rawView : cleanedView;
+        if (!activeWrapper) return;
+        const rows = Array.from(activeWrapper.querySelectorAll("tbody tr"));
+        const query = searchInput ? searchInput.value.toLowerCase().trim() : "";
+
+        const matchingRows = rows.filter((tr) => tr.textContent.toLowerCase().includes(query));
+        const totalPages = Math.max(1, Math.ceil(matchingRows.length / rowsPerPage));
+        if (currentPage > totalPages) currentPage = totalPages;
+
+        rows.forEach((tr) => (tr.style.display = "none"));
+        const start = (currentPage - 1) * rowsPerPage;
+        matchingRows.slice(start, start + rowsPerPage).forEach((tr) => (tr.style.display = ""));
+
+        if (pageInfo) pageInfo.textContent = `Page ${currentPage}/${totalPages}`;
+    }
+
+    tabBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+            tabBtns.forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            const target = btn.dataset.target;
+            if (cleanedView) cleanedView.style.display = target === "cleanedView" ? "block" : "none";
+            if (rawView) rawView.style.display = target === "rawView" ? "block" : "none";
+            currentPage = 1;
+            updateTablePagination();
+        });
+    });
+
+    if (searchInput) {
+        searchInput.addEventListener("input", () => {
+            currentPage = 1;
+            updateTablePagination();
+        });
+    }
+    if (prevBtn) {
+        prevBtn.addEventListener("click", () => {
+            if (currentPage > 1) {
+                currentPage--;
+                updateTablePagination();
+            }
+        });
+    }
+    if (nextBtn) {
+        nextBtn.addEventListener("click", () => {
+            currentPage++;
+            updateTablePagination();
+        });
+    }
+    updateTablePagination();
 });

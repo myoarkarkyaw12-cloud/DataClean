@@ -1,0 +1,11 @@
+﻿Order Date , Product Category , Units Sold , Unit Revenue , Customer Region , Order Status
+11/20/2026 ,   electronics , 12 , 450.50 , north america , completed
+11/20/2026 ,   electronics , 12 , 450.50 , north america , completed
+2026-11-21 , Home & Kitchen , 8 ,  , Europe , shipped
+21/11/2026 , Apparel , 25 , 35.00 ,  , completed
+2026/11/22 ,   books ,  , 18.99 , asia pacific , pending
+11-23-2026 , Sports & Outdoors , 5 , 120.00 , North America , NULL
+21/11/2026 , Apparel , 25 , 35.00 ,  , completed
+2026-11-24 , Electronics , 4 , nan , Europe , completed
+11/25/2026 , Home & Kitchen , 15 , 89.99 , Latin America , 
+2026-11-26 , Beauty & Health , 30 , 9850.00 , Asia Pacific , completed
