@@ -1,0 +1,5 @@
+﻿__pycache__/
+*.pyc
+cleaning_logs.db
+uploads/
+.env
