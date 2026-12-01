@@ -9,16 +9,26 @@ from collections import defaultdict
 from datetime import datetime
 from functools import wraps
 from html import escape
-from statistics import mean, median
+from statistics import mean, median, quantiles
 from xml.sax.saxutils import escape as xml_escape
 
-from flask import Flask, flash, redirect, render_template, request, send_from_directory, session, url_for
+from flask import (
+    Flask,
+    Response,
+    flash,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "dataclean_dev_secret_key_2026")
-app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024  # 5 MB upload limit
+app.secret_key = os.environ.get("SECRET_KEY", "dataclean_studio_secret_key_2026")
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024  # 5 MB limit
 
 UPLOAD_FOLDER = "uploads"
 DB_NAME = "cleaning_logs.db"
@@ -50,6 +60,7 @@ def init_db():
             duplicates_removed INTEGER,
             missing_values_filled INTEGER,
             outliers_capped INTEGER DEFAULT 0,
+            health_score REAL DEFAULT 100.0,
             processed_at TEXT,
             FOREIGN KEY (user_id) REFERENCES users(id)
         )
@@ -61,6 +72,8 @@ def init_db():
         cursor.execute("ALTER TABLE cleaning_history ADD COLUMN cleaned_xlsx TEXT")
     if "outliers_capped" not in cols:
         cursor.execute("ALTER TABLE cleaning_history ADD COLUMN outliers_capped INTEGER DEFAULT 0")
+    if "health_score" not in cols:
+        cursor.execute("ALTER TABLE cleaning_history ADD COLUMN health_score REAL DEFAULT 100.0")
     conn.commit()
     conn.close()
 
@@ -72,16 +85,31 @@ def login_required(view_func):
     @wraps(view_func)
     def wrapped(*args, **kwargs):
         if "user_id" not in session:
-            flash("Please log in to access your workspace.")
+            flash("Please sign in to access your DataClean workspace.")
             return redirect(url_for("login"))
         return view_func(*args, **kwargs)
     return wrapped
 
 
 @app.errorhandler(413)
-def file_too_large(e):
+def file_too_large(_err):
     flash("Uploaded file exceeds the 5 MB size limit.")
     return redirect(url_for("index"))
+
+
+def cleanup_old_uploads(max_files=40):
+    """Keeps disk usage bounded on ephemeral cloud hosts."""
+    files = [
+        os.path.join(UPLOAD_FOLDER, f)
+        for f in os.listdir(UPLOAD_FOLDER)
+        if os.path.isfile(os.path.join(UPLOAD_FOLDER, f))
+    ]
+    files.sort(key=os.path.getmtime, reverse=True)
+    for old_path in files[max_files:]:
+        try:
+            os.remove(old_path)
+        except OSError:
+            pass
 
 
 def _col_letter_to_idx(col_ref):
@@ -101,7 +129,7 @@ def _col_to_excel_letter(n):
 
 
 def read_xlsx_rows(file_stream):
-    """Reads the first worksheet of an .xlsx file using pure Python (zero external DLLs)."""
+    """Pure-Python OpenXML (.xlsx) reader with zero external DLL dependencies."""
     data = file_stream.read()
     with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
         shared_strings = []
@@ -111,14 +139,25 @@ def read_xlsx_rows(file_stream):
                 text_parts = [t.text or "" for t in si.findall(".//{*}t")]
                 shared_strings.append("".join(text_parts))
 
-        sheet_files = sorted(
-            f for f in zf.namelist()
-            if re.match(r"^xl/worksheets/sheet\d+\.xml$", f)
-        )
-        if not sheet_files:
-            raise ValueError("No worksheet found inside the uploaded Excel file.")
+        sheet_target = None
+        if "xl/_rels/workbook.xml.rels" in zf.namelist():
+            rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            for rel in rels_root.findall(".//{*}Relationship"):
+                if rel.attrib.get("Type", "").endswith("/worksheet"):
+                    target = rel.attrib.get("Target", "").lstrip("/")
+                    sheet_target = target if target.startswith("xl/") else f"xl/{target}"
+                    break
 
-        sheet_root = ET.fromstring(zf.read(sheet_files[0]))
+        if not sheet_target or sheet_target not in zf.namelist():
+            sheet_files = sorted(
+                f for f in zf.namelist()
+                if re.match(r"^xl/worksheets/sheet\d+\.xml$", f)
+            )
+            if not sheet_files:
+                raise ValueError("No worksheet found inside the uploaded Excel file.")
+            sheet_target = sheet_files[0]
+
+        sheet_root = ET.fromstring(zf.read(sheet_target))
         raw_rows = []
 
         for row_el in sheet_root.findall(".//{*}sheetData/{*}row"):
@@ -137,8 +176,7 @@ def read_xlsx_rows(file_stream):
                         s_idx = int(v_el.text)
                         val = shared_strings[s_idx] if s_idx < len(shared_strings) else ""
                 elif cell_type == "inlineStr":
-                    t_parts = [t.text or "" for t in c_el.findall(".//{*}t")]
-                    val = "".join(t_parts)
+                    val = "".join(t.text or "" for t in c_el.findall(".//{*}t"))
                 elif cell_type == "b":
                     v_el = c_el.find("{*}v")
                     val = "TRUE" if (v_el is not None and v_el.text == "1") else "FALSE"
@@ -155,7 +193,7 @@ def read_xlsx_rows(file_stream):
 
 
 def save_as_xlsx(headers, rows, filepath):
-    """Writes a 100% OpenXML-compliant Excel .xlsx file using pure Python."""
+    """Generates a styled, OpenXML-compliant .xlsx workbook in pure Python."""
     num_cols = max(len(headers), 1)
     num_rows = len(rows) + 1
     end_col_letter = _col_to_excel_letter(num_cols)
@@ -210,14 +248,10 @@ def save_as_xlsx(headers, rows, filepath):
         '<fills count="3">'
         '<fill><patternFill patternType="none"/></fill>'
         '<fill><patternFill patternType="gray125"/></fill>'
-        '<fill><patternFill patternType="solid"><fgColor rgb="FF2563EB"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF5B5BD6"/></fill></fill>'
         '</fills>'
-        '<borders count="1">'
-        '<border><left/><right/><top/><bottom/><diagonal/></border>'
-        '</borders>'
-        '<cellStyleXfs count="1">'
-        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'
-        '</cellStyleXfs>'
+        '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
         '<cellXfs count="2">'
         '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
         '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
@@ -269,38 +303,52 @@ def save_as_xlsx(headers, rows, filepath):
 
 
 def generate_pdf_report(run_row):
-    """Generates a lightweight pure-Python PDF 1.4 summary report."""
+    """Generates a pure-Python PDF 1.4 Data Quality Report without external libraries."""
     lines = [
-        "DataClean — Automated Data Quality Report",
-        f"Run ID: #{run_row['id']} | Processed: {run_row['processed_at']}",
-        f"Source File: {run_row['original_filename']}",
-        "------------------------------------------------------------",
-        f"Rows Before Cleaning: {run_row['rows_before']}",
-        f"Rows After Cleaning:  {run_row['rows_after']}",
+        "DataClean — Automated Data Quality & Cleaning Report",
+        "=" * 56,
+        f"Run ID:               #{run_row['id']}",
+        f"Source File:          {run_row['original_filename']}",
+        f"Processed Timestamp:  {run_row['processed_at']}",
+        "-" * 56,
+        f"Input Rows:           {run_row['rows_before']}",
+        f"Cleaned Rows:         {run_row['rows_after']}",
         f"Duplicates Purged:    {run_row['duplicates_removed']}",
-        f"Missing Values Fixed: {run_row['missing_values_filled']}",
+        f"Missing Cells Fixed:  {run_row['missing_values_filled']}",
         f"Outliers Capped:      {run_row['outliers_capped'] or 0}",
-        "------------------------------------------------------------",
-        "Rules Applied: Deduplication, snake_case headers, ISO dates,",
-        "median imputation, and IQR outlier capping.",
+        f"Data Health Score:    {run_row['health_score'] or 100.0}%",
+        "-" * 56,
+        "Pipeline Rules Applied:",
+        "  * Standardized column headers to snake_case",
+        "  * Trimmed whitespace & normalized NULL/nan/blank markers",
+        "  * Removed exact duplicate records",
+        "  * Normalized common date formats to ISO YYYY-MM-DD",
+        "  * Imputed missing numeric cells (median) & text ('Unknown')",
+        "  * Capped numeric outliers using 1.5 x IQR bounds",
     ]
 
-    text_ops = ["BT", "/F1 12 Tf", "50 760 Td", "18 TL"]
+    content_ops = ["BT", "/F1 11 Tf", "48 760 Td", "16 TL"]
     for idx, line in enumerate(lines):
         safe_line = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
         if idx == 0:
-            text_ops.append(f"({safe_line}) Tj")
+            content_ops.append(f"/F2 14 Tf ({safe_line}) Tj /F1 11 Tf T*")
         else:
-            text_ops.append(f"T* ({safe_line}) Tj")
-    text_ops.append("ET")
-    stream_bytes = "\n".join(text_ops).encode("latin-1", errors="replace")
+            content_ops.append(f"({safe_line}) Tj T*")
+    content_ops.append("ET")
+    stream_bytes = "\n".join(content_ops).encode("latin-1", errors="replace")
 
     objects = [
         b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
         b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
-        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
-        f"4 0 obj << /Length {len(stream_bytes)} >> stream\n".encode("ascii") + stream_bytes + b"\nendstream endobj\n",
-        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+        (
+            b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >> endobj\n"
+        ),
+        b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj\n",
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >> endobj\n",
+        f"6 0 obj << /Length {len(stream_bytes)} >> stream\n".encode("ascii")
+        + stream_bytes
+        + b"\nendstream endobj\n",
     ]
 
     pdf = bytearray(b"%PDF-1.4\n")
@@ -309,14 +357,14 @@ def generate_pdf_report(run_row):
         offsets.append(len(pdf))
         pdf.extend(obj)
 
-    xref_pos = len(pdf)
+    xref_offset = len(pdf)
     pdf.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
     pdf.extend(b"0000000000 65535 f \n")
     for off in offsets[1:]:
         pdf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
 
     pdf.extend(
-        f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF".encode("ascii")
+        f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF".encode("ascii")
     )
     return bytes(pdf)
 
@@ -328,58 +376,58 @@ def _try_float(val):
         return None
 
 
-def _normalize_date(val):
-    """Normalizes common date strings (MM/DD/YYYY, DD-MM-YYYY, YYYY/MM/DD) to ISO YYYY-MM-DD."""
-    s = str(val).strip()
+def _normalize_date_str(val):
+    """Standardizes common date strings to ISO YYYY-MM-DD when unambiguous."""
     for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y", "%m-%d-%Y", "%d-%m-%Y"):
         try:
-            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+            return datetime.strptime(val, fmt).strftime("%Y-%m-%d")
         except ValueError:
             continue
     return None
 
 
 def clean_dataset(raw_rows):
-    """Automated cleaning: snake_case headers, deduplication, ISO dates, median imputation, IQR capping."""
+    """Runs the full automated cleaning pipeline and tracks cell-level diffs."""
     if not raw_rows:
         raise ValueError("The uploaded file is empty.")
 
-    raw_headers = [str(c).strip() for c in raw_rows[0]]
-    headers = [re.sub(r"\W+", "_", h.lower()).strip("_") or f"col_{i+1}" for i, h in enumerate(raw_headers)]
+    raw_headers = [str(col).strip() for col in raw_rows[0]]
+    headers = [re.sub(r"[^a-zA-Z0-9]+", "_", h.lower()).strip("_") or f"col_{i+1}" for i, h in enumerate(raw_headers)]
     data_rows = [r for r in raw_rows[1:] if any(str(c).strip() != "" for c in r)]
     rows_before = len(data_rows)
 
+    raw_padded_rows = []
     trimmed_rows = []
-    raw_null_counts = [0] * len(headers)
-    total_raw_cells = max(rows_before * len(headers), 1)
-    total_raw_nulls = 0
-
     for row in data_rows:
-        padded = (row + [""] * len(headers))[:len(headers)]
-        cleaned_row = []
-        for c_idx, cell in enumerate(padded):
-            val = str(cell).strip()
-            if val in ("", "nan", "None", "NULL", "null", "N/A"):
-                cleaned_row.append(None)
-                raw_null_counts[c_idx] += 1
-                total_raw_nulls += 1
-            else:
-                cleaned_row.append(val)
+        padded = [(str(c).strip() if c is not None else "") for c in (row + [""] * len(headers))[:len(headers)]]
+        raw_padded_rows.append(padded)
+        cleaned_row = [
+            None if val in ("", "nan", "NaN", "None", "NULL", "null", "N/A", "n/a") else val
+            for val in padded
+        ]
         trimmed_rows.append(cleaned_row)
 
     # Deduplicate rows
     seen = set()
     unique_rows = []
+    unique_raw_rows = []
     duplicates_removed = 0
-    for row in trimmed_rows:
-        t = tuple(row)
-        if t in seen:
+    for idx, row in enumerate(trimmed_rows):
+        row_tuple = tuple(row)
+        if row_tuple in seen:
             duplicates_removed += 1
         else:
-            seen.add(t)
+            seen.add(row_tuple)
             unique_rows.append(row)
+            unique_raw_rows.append(raw_padded_rows[idx])
 
-    # Detect numeric columns, medians, and IQR bounds
+    raw_null_counts = [
+        sum(1 for r in unique_rows if r[c_idx] is None)
+        for c_idx in range(len(headers))
+    ]
+    missing_values_filled = sum(raw_null_counts)
+
+    # Detect numeric columns, medians, and IQR outlier bounds
     num_col_indices = set()
     col_medians = {}
     iqr_bounds = {}
@@ -391,56 +439,49 @@ def clean_dataset(raw_rows):
             num_col_indices.add(c_idx)
             med = median(parsed)
             col_medians[c_idx] = int(med) if med.is_integer() else round(med, 2)
-            sorted_vals = sorted(parsed)
-            if len(sorted_vals) >= 4:
-                q1 = sorted_vals[len(sorted_vals) // 4]
-                q3 = sorted_vals[(3 * len(sorted_vals)) // 4]
+            if len(parsed) >= 4:
+                q1, _, q3 = quantiles(parsed, n=4)
                 iqr = q3 - q1
                 if iqr > 0:
                     iqr_bounds[c_idx] = (q1 - 1.5 * iqr, q3 + 1.5 * iqr)
 
     final_rows = []
-    cell_states = []
-    missing_values_filled = 0
+    cell_states = []  # 'clean', 'imputed', or 'modified'
     outliers_capped = 0
 
-    for row in unique_rows:
+    for r_idx, row in enumerate(unique_rows):
         new_row = []
-        row_states = []
+        row_state = []
         for c_idx, cell in enumerate(row):
+            orig_val = unique_raw_rows[r_idx][c_idx]
             if cell is None:
-                missing_values_filled += 1
-                new_row.append(col_medians[c_idx] if c_idx in num_col_indices else "Unknown")
-                row_states.append("imputed")
+                val = col_medians[c_idx] if c_idx in num_col_indices else "Unknown"
+                new_row.append(val)
+                row_state.append("imputed")
             elif c_idx in num_col_indices:
                 num_val = float(cell)
-                state = "normal"
                 if c_idx in iqr_bounds:
                     low, high = iqr_bounds[c_idx]
                     if num_val < low:
                         num_val = round(low, 2)
                         outliers_capped += 1
-                        state = "modified"
                     elif num_val > high:
                         num_val = round(high, 2)
                         outliers_capped += 1
-                        state = "modified"
-                new_row.append(int(num_val) if float(num_val).is_integer() else num_val)
-                row_states.append(state)
+                formatted_num = int(num_val) if float(num_val).is_integer() else round(num_val, 2)
+                new_row.append(formatted_num)
+                row_state.append("modified" if str(formatted_num) != orig_val else "clean")
             else:
-                iso_date = _normalize_date(cell)
-                if iso_date and iso_date != cell:
-                    new_row.append(iso_date)
-                    row_states.append("modified")
-                else:
-                    new_row.append(cell)
-                    row_states.append("normal")
+                iso_date = _normalize_date_str(cell)
+                final_str = iso_date if iso_date else cell
+                new_row.append(final_str)
+                row_state.append("modified" if final_str != orig_val else "clean")
         final_rows.append(new_row)
-        cell_states.append(row_states)
+        cell_states.append(row_state)
 
-    raw_completeness = max(0.0, 1.0 - (total_raw_nulls / total_raw_cells))
-    raw_uniqueness = max(0.0, 1.0 - (duplicates_removed / max(rows_before, 1)))
-    raw_quality_score = round((raw_completeness * 0.6 + raw_uniqueness * 0.4) * 100, 1)
+    total_cells = max(rows_before * max(len(headers), 1), 1)
+    issues_fixed = duplicates_removed * max(len(headers), 1) + missing_values_filled + outliers_capped
+    health_score = round(max(65.0, min(100.0, 100.0 - (issues_fixed / total_cells) * 35.0)), 1)
 
     stats = {
         "rows_before": rows_before,
@@ -449,24 +490,38 @@ def clean_dataset(raw_rows):
         "missing_values_filled": missing_values_filled,
         "outliers_capped": outliers_capped,
         "columns_count": len(headers),
-        "raw_quality_score": raw_quality_score,
-        "quality_score": 100.0 if final_rows else 0.0,
+        "health_score": health_score,
     }
-    return headers, final_rows, trimmed_rows, cell_states, stats, num_col_indices, raw_null_counts
+    return (
+        headers,
+        raw_headers,
+        final_rows,
+        unique_raw_rows,
+        cell_states,
+        stats,
+        num_col_indices,
+        raw_null_counts,
+    )
 
 
 def build_column_profile(headers, rows, num_col_indices, raw_null_counts):
+    """Generates Exploratory Data Analysis (EDA) summary stats for every column."""
+    total_rows = max(len(rows), 1)
     profile = []
-    for c_idx, name in enumerate(headers):
+    for c_idx, col_name in enumerate(headers):
         col_vals = [r[c_idx] for r in rows]
-        unique_cnt = len(set(str(v) for v in col_vals))
+        unique_count = len(set(str(v) for v in col_vals))
+        nulls = raw_null_counts[c_idx]
+        completeness = round(((total_rows - min(nulls, total_rows)) / total_rows) * 100, 1)
+
         if c_idx in num_col_indices and col_vals:
             nums = [float(v) for v in col_vals]
             profile.append({
-                "name": name,
+                "name": col_name,
                 "dtype": "Numeric",
-                "nulls": raw_null_counts[c_idx],
-                "unique": unique_cnt,
+                "completeness": completeness,
+                "nulls": nulls,
+                "unique": unique_count,
                 "min": round(min(nums), 2),
                 "max": round(max(nums), 2),
                 "mean": round(mean(nums), 2),
@@ -474,10 +529,11 @@ def build_column_profile(headers, rows, num_col_indices, raw_null_counts):
             })
         else:
             profile.append({
-                "name": name,
+                "name": col_name,
                 "dtype": "Text",
-                "nulls": raw_null_counts[c_idx],
-                "unique": unique_cnt,
+                "completeness": completeness,
+                "nulls": nulls,
+                "unique": unique_count,
                 "min": "—",
                 "max": "—",
                 "mean": "—",
@@ -487,50 +543,42 @@ def build_column_profile(headers, rows, num_col_indices, raw_null_counts):
 
 
 def build_interactive_chart_payload(headers, rows, num_col_indices):
+    """Builds JSON payload for the Chart.js visual explorer."""
     cat_cols = [headers[i] for i in range(len(headers)) if i not in num_col_indices]
     num_cols = [headers[i] for i in sorted(num_col_indices)]
-    records = [{headers[i]: row[i] for i in range(len(headers))} for row in rows[:200]]
+    if not cat_cols and headers:
+        cat_cols = [headers[0]]
 
+    records = [
+        {headers[i]: row[i] for i in range(len(headers))}
+        for row in rows[:200]
+    ]
     return {
-        "headers": headers,
-        "cat_cols": cat_cols,
-        "num_cols": num_cols,
-        "default_x": cat_cols[0] if cat_cols else (headers[0] if headers else ""),
-        "default_y": num_cols[0] if num_cols else "__count__",
-        "records": records,
+        "categorical_columns": cat_cols,
+        "numeric_columns": num_cols,
+        "rows": records,
     }
 
 
-def build_html_table(headers, rows, cell_states=None, is_raw=False):
+def build_html_table(headers, rows, cell_states=None):
+    """Builds a clean HTML table with subtle diff badges for imputed/modified cells."""
     th_html = "".join(f"<th>{escape(str(h))}</th>" for h in headers)
-    body_rows = []
-    for r_idx, row in enumerate(rows[:100]):
-        cells = []
-        for c_idx, val in enumerate(row):
-            if is_raw and val is None:
-                cells.append('<td class="cell-null">NULL</td>')
-            else:
-                cls = ""
-                if cell_states and r_idx < len(cell_states):
-                    st = cell_states[r_idx][c_idx]
-                    if st == "imputed":
-                        cls = ' class="cell-imputed"'
-                    elif st == "modified":
-                        cls = ' class="cell-modified"'
-                cells.append(f"<td{cls}>{escape(str(val))}</td>")
-        body_rows.append(f"<tr>{''.join(cells)}</tr>")
-    return f'<table class="data-table"><thead><tr>{th_html}</tr></thead><tbody>{"".join(body_rows)}</tbody></table>'
+    tr_list = []
+    for r_idx, row in enumerate(rows[:50]):
+        tds = []
+        for c_idx, cell in enumerate(row):
+            state = cell_states[r_idx][c_idx] if cell_states else "clean"
+            badge_cls = ""
+            if state == "imputed":
+                badge_cls = ' class="cell-imputed" title="Imputed missing value"'
+            elif state == "modified":
+                badge_cls = ' class="cell-modified" title="Standardized / capped value"'
+            tds.append(f"<td{badge_cls}>{escape(str(cell))}</td>")
+        tr_list.append(f"<tr>{''.join(tds)}</tr>")
+    return f'<table class="data-table"><thead><tr>{th_html}</tr></thead><tbody>{"".join(tr_list)}</tbody></table>'
 
 
-def cleanup_old_uploads(max_files=40):
-    files = sorted(
-        [os.path.join(UPLOAD_FOLDER, f) for f in os.listdir(UPLOAD_FOLDER)],
-        key=os.path.getmtime,
-    )
-    for old_file in files[:-max_files]:
-        if os.path.isfile(old_file):
-            os.remove(old_file)
-
+# --- Authentication Routes ---
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -551,7 +599,12 @@ def register():
         try:
             cursor.execute(
                 "INSERT INTO users (username, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
-                (username, email, generate_password_hash(password), datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+                (
+                    username,
+                    email,
+                    generate_password_hash(password),
+                    datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                ),
             )
             conn.commit()
             session["user_id"] = cursor.lastrowid
@@ -594,20 +647,22 @@ def login():
     return render_template("auth.html", mode="login")
 
 
-@app.route("/logout", methods=["POST"])
+@app.route("/logout", methods=["GET", "POST"])
 def logout():
     session.clear()
     return redirect(url_for("login"))
 
 
-@app.route("/settings/profile", methods=["POST"])
+# --- Profile & Password Settings Routes ---
+
+@app.route("/update-profile", methods=["POST"])
 @login_required
 def update_profile():
     new_username = request.form.get("username", "").strip()
     new_email = request.form.get("email", "").strip().lower()
 
     if len(new_username) < 3 or "@" not in new_email:
-        flash("Username must be at least 3 characters and email must be valid.")
+        flash("Please provide a valid username (3+ chars) and email address.")
         return redirect(url_for("index", tab="settings"))
 
     conn = sqlite3.connect(DB_NAME)
@@ -620,14 +675,14 @@ def update_profile():
         session["username"] = new_username
         flash("Profile updated successfully.")
     except sqlite3.IntegrityError:
-        flash("That username or email is already taken by another account.")
+        flash("That username or email is already taken.")
     finally:
         conn.close()
 
     return redirect(url_for("index", tab="settings"))
 
 
-@app.route("/settings/password", methods=["POST"])
+@app.route("/change-password", methods=["POST"])
 @login_required
 def change_password():
     current_pw = request.form.get("current_password", "")
@@ -635,7 +690,7 @@ def change_password():
     confirm_pw = request.form.get("confirm_password", "")
 
     if len(new_pw) < 6:
-        flash("New password must be at least 6 characters.")
+        flash("New password must be at least 6 characters long.")
         return redirect(url_for("index", tab="settings"))
 
     if new_pw != confirm_pw:
@@ -657,18 +712,19 @@ def change_password():
     )
     conn.commit()
     conn.close()
-
-    flash("Password changed successfully.")
+    flash("Password updated successfully.")
     return redirect(url_for("index", tab="settings"))
 
+
+# --- Main Dashboard & Export Routes ---
 
 @app.route("/", methods=["GET", "POST"])
 @login_required
 def index():
     stats = None
     chart_payload = None
-    cleaned_table = None
-    raw_table = None
+    preview_table = None
+    raw_preview_table = None
     column_profile = None
     cleaned_csv = None
     cleaned_xlsx = None
@@ -684,7 +740,7 @@ def index():
         ext = os.path.splitext(original_name)[1].lower()
 
         if original_name == "" or ext not in (".csv", ".xlsx"):
-            flash("Please upload a valid .csv or .xlsx file.")
+            flash("Please upload a valid .csv or .xlsx spreadsheet.")
             return redirect(url_for("index"))
 
         try:
@@ -696,8 +752,9 @@ def index():
 
             (
                 headers,
+                raw_headers,
                 cleaned_rows,
-                trimmed_rows,
+                unique_raw_rows,
                 cell_states,
                 stats,
                 num_col_indices,
@@ -719,15 +776,12 @@ def index():
 
             conn = sqlite3.connect(DB_NAME)
             cursor = conn.cursor()
-            cursor.execute(
-                "DELETE FROM cleaning_history WHERE user_id = ? AND original_filename = ?",
-                (session["user_id"], original_name),
-            )
             cursor.execute("""
                 INSERT INTO cleaning_history (
-                    user_id, original_filename, cleaned_filename, cleaned_xlsx, rows_before, rows_after,
-                    duplicates_removed, missing_values_filled, outliers_capped, processed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    user_id, original_filename, cleaned_filename, cleaned_xlsx,
+                    rows_before, rows_after, duplicates_removed, missing_values_filled,
+                    outliers_capped, health_score, processed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 session["user_id"],
                 original_name,
@@ -738,6 +792,7 @@ def index():
                 stats["duplicates_removed"],
                 stats["missing_values_filled"],
                 stats["outliers_capped"],
+                stats["health_score"],
                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             ))
             current_run_id = cursor.lastrowid
@@ -746,8 +801,8 @@ def index():
 
             column_profile = build_column_profile(headers, cleaned_rows, num_col_indices, raw_null_counts)
             chart_payload = build_interactive_chart_payload(headers, cleaned_rows, num_col_indices)
-            cleaned_table = build_html_table(headers, cleaned_rows, cell_states=cell_states, is_raw=False)
-            raw_table = build_html_table(headers, trimmed_rows, is_raw=True)
+            preview_table = build_html_table(headers, cleaned_rows, cell_states)
+            raw_preview_table = build_html_table(raw_headers, unique_raw_rows)
 
         except Exception as e:
             flash(f"Error processing file: {str(e)}")
@@ -755,28 +810,29 @@ def index():
 
     conn = sqlite3.connect(DB_NAME)
     conn.row_factory = sqlite3.Row
+    user_info = conn.execute(
+        "SELECT username, email FROM users WHERE id = ?",
+        (session["user_id"],),
+    ).fetchone()
     history = conn.execute(
         "SELECT * FROM cleaning_history WHERE user_id = ? ORDER BY id ASC",
         (session["user_id"],),
     ).fetchall()
-    current_user = conn.execute(
-        "SELECT id, username, email, created_at FROM users WHERE id = ?",
-        (session["user_id"],),
-    ).fetchone()
     conn.close()
 
     return render_template(
         "index.html",
         stats=stats,
         chart_payload=chart_payload,
-        cleaned_table=cleaned_table,
-        raw_table=raw_table,
+        preview_table=preview_table,
+        raw_preview_table=raw_preview_table,
         column_profile=column_profile,
         cleaned_csv=cleaned_csv,
         cleaned_xlsx=cleaned_xlsx,
         current_run_id=current_run_id,
         history=history,
-        current_user=current_user,
+        user_info=user_info,
+        active_tab=request.args.get("tab", ""),
     )
 
 
@@ -785,13 +841,13 @@ def index():
 def download_file(filename):
     safe_name = secure_filename(filename)
     conn = sqlite3.connect(DB_NAME)
-    row = conn.execute(
-        "SELECT id FROM cleaning_history WHERE user_id = ? AND (cleaned_filename = ? OR cleaned_xlsx = ?)",
+    owned = conn.execute(
+        "SELECT 1 FROM cleaning_history WHERE user_id = ? AND (cleaned_filename = ? OR cleaned_xlsx = ?)",
         (session["user_id"], safe_name, safe_name),
     ).fetchone()
     conn.close()
 
-    if not row:
+    if not owned:
         flash("File not found or unauthorized.")
         return redirect(url_for("index"))
 
@@ -810,14 +866,14 @@ def export_pdf(run_id):
     conn.close()
 
     if not run_row:
-        flash("Audit report not found.")
+        flash("Audit run not found.")
         return redirect(url_for("index"))
 
     pdf_bytes = generate_pdf_report(run_row)
-    return app.response_class(
+    return Response(
         pdf_bytes,
         mimetype="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=quality_report_run_{run_id}.pdf"},
+        headers={"Content-Disposition": f"attachment; filename=DataClean_Report_Run_{run_id}.pdf"},
     )
 
 
@@ -839,9 +895,12 @@ def clear_history():
             if fname:
                 fpath = os.path.join(UPLOAD_FOLDER, fname)
                 if os.path.isfile(fpath):
-                    os.remove(fpath)
+                    try:
+                        os.remove(fpath)
+                    except OSError:
+                        pass
 
-    flash("All audit history and uploaded files have been cleared.")
+    flash("Your audit history and exported files have been cleared.")
     return redirect(url_for("index"))
 
 

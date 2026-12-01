@@ -1,38 +1,32 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ 'Create Account' if mode == 'register' else 'Sign In' }} — DataClean</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='dc-logo.png') }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <div class="glass-bg-orbs" aria-hidden="true">
-        <span class="orb orb-1"></span>
-        <span class="orb orb-2"></span>
-        <span class="orb orb-3"></span>
-    </div>
-
-    <nav class="navbar">
-        <div class="nav-inner">
-            <div class="brand">
-                <div class="brand-icon">DC</div>
-                <span class="brand-name">DataClean</span>
+    <div class="app-frame auth-frame">
+        <div class="white-card auth-card">
+            <div class="brand-header" style="justify-content: center; margin-bottom: 18px;">
+                <svg class="brand-logo-svg" width="32" height="32" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DataClean DC Logo">
+                    <rect x="1" y="1" width="34" height="34" rx="9" fill="#FFFFFF" stroke="#E2E8F0"/>
+                    <path d="M9.5 11.5H13.5C16.8 11.5 19.2 14.1 19.2 18C19.2 21.9 16.8 24.5 13.5 24.5H9.5V11.5Z" stroke="#5B5BD6" stroke-width="2.6" stroke-linejoin="round"/>
+                    <path d="M26.5 14.2C25.3 12.4 23.3 11.5 21 11.5C17.4 11.5 15 14.3 15 18C15 21.7 17.4 24.5 21 24.5C23.3 24.5 25.3 23.6 26.5 21.8" stroke="#7AC7C4" stroke-width="2.6" stroke-linecap="round"/>
+                </svg>
+                <span class="brand-title">DataClean</span>
             </div>
-            <button id="authThemeToggle" class="theme-btn" type="button" title="Toggle Light / Dark Mode">
-                <span id="authThemeIcon">☀️</span>
-            </button>
-        </div>
-    </nav>
 
-    <main class="auth-wrapper">
-        <div class="card auth-card">
-            <h1>{{ 'Create your workspace' if mode == 'register' else 'Welcome back' }}</h1>
-            <p class="card-subtitle" style="margin-bottom: 18px;">
-                {{ 'Sign up to save private cleaning runs and audit logs.' if mode == 'register' else 'Log in to access your private datasets and audit history.' }}
+            <h1 style="text-align: center; font-size: 1.35rem;">
+                {{ 'Create your workspace' if mode == 'register' else 'Welcome back' }}
+            </h1>
+            <p class="muted-text" style="text-align: center; margin: 6px 0 20px;">
+                {{ 'Sign up to save private cleaning runs and SQLite logs.' if mode == 'register' else 'Sign in to access your analytics & cleaning studio.' }}
             </p>
 
             {% with messages = get_flashed_messages() %}
@@ -45,11 +39,11 @@
                 {% if mode == 'register' %}
                 <div class="form-group">
                     <label for="username">Username</label>
-                    <input type="text" id="username" name="username" placeholder="e.g. alex_data" required minlength="3">
+                    <input type="text" id="username" name="username" placeholder="e.g. alicia_puma" required minlength="3">
                 </div>
                 <div class="form-group">
                     <label for="email">Email Address</label>
-                    <input type="email" id="email" name="email" placeholder="alex@example.com" required>
+                    <input type="email" id="email" name="email" placeholder="alicia@example.com" required>
                 </div>
                 {% else %}
                 <div class="form-group">
@@ -63,38 +57,19 @@
                     <input type="password" id="password" name="password" placeholder="••••••••" required minlength="6">
                 </div>
 
-                <button type="submit" class="btn-primary is-ready" style="width: 100%; justify-content: center; margin-top: 6px;">
+                <button type="submit" class="btn-teal" style="width: 100%; justify-content: center; margin-top: 6px;">
                     {{ 'Create Account' if mode == 'register' else 'Sign In' }}
                 </button>
             </form>
 
-            <p class="auth-switch">
+            <p class="muted-text" style="text-align: center; margin-top: 18px;">
                 {% if mode == 'register' %}
-                    Already have an account? <a href="{{ url_for('login') }}" class="table-link">Sign in</a>
+                    Already have an account? <a href="{{ url_for('login') }}" class="teal-link">Sign in</a>
                 {% else %}
-                    Need an account? <a href="{{ url_for('register') }}" class="table-link">Create one</a>
+                    Need an account? <a href="{{ url_for('register') }}" class="teal-link">Create one</a>
                 {% endif %}
             </p>
         </div>
-    </main>
-
-    <script>
-        document.addEventListener("DOMContentLoaded", function () {
-            const htmlEl = document.documentElement;
-            const toggleBtn = document.getElementById("authThemeToggle");
-            const iconEl = document.getElementById("authThemeIcon");
-            const saved = localStorage.getItem("dataclean_auth_theme") || "dark";
-
-            htmlEl.setAttribute("data-theme", saved);
-            iconEl.textContent = saved === "dark" ? "☀️" : "🌙";
-
-            toggleBtn.addEventListener("click", function () {
-                const next = htmlEl.getAttribute("data-theme") === "dark" ? "light" : "dark";
-                htmlEl.setAttribute("data-theme", next);
-                localStorage.setItem("dataclean_auth_theme", next);
-                iconEl.textContent = next === "dark" ? "☀️" : "🌙";
-            });
-        });
-    </script>
+    </div>
 </body>
 </html>

@@ -1,62 +1,31 @@
 document.addEventListener("DOMContentLoaded", function () {
-    // 1. 1-to-1 Sidebar Tab -> Single Output Panel Switcher & Mobile Drawer
-    const sidebar = document.getElementById("sidebar");
-    const sidebarToggle = document.getElementById("sidebarToggle");
+    // 1. 1-to-1 Sidebar Navigation
     const sideLinks = document.querySelectorAll(".side-link[data-panel]");
-    const outputPanels = document.querySelectorAll(".output-panel");
-
-    if (sidebarToggle && sidebar) {
-        sidebarToggle.addEventListener("click", () => sidebar.classList.toggle("open"));
-    }
+    const panels = document.querySelectorAll(".output-panel");
 
     function activatePanel(panelId) {
         sideLinks.forEach((btn) => {
             btn.classList.toggle("active", btn.dataset.panel === panelId);
         });
-        outputPanels.forEach((panel) => {
+        panels.forEach((panel) => {
             panel.classList.toggle("active", panel.id === panelId);
         });
-        if (panelId === "panel-visual" && typeof Chart !== "undefined") {
-            window.dispatchEvent(new Event("resize"));
-        }
     }
 
     sideLinks.forEach((btn) => {
-        btn.addEventListener("click", () => {
-            activatePanel(btn.dataset.panel);
-            if (sidebar) sidebar.classList.remove("open");
-        });
+        btn.addEventListener("click", () => activatePanel(btn.dataset.panel));
     });
 
-    // Keep Settings tab active after saving Profile or Password
-    const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.get("tab") === "settings") {
-        activatePanel("panel-settings");
-    }
+    document.querySelectorAll(".jump-upload-btn").forEach((btn) => {
+        btn.addEventListener("click", () => activatePanel("panel-upload"));
+    });
 
-    // 2. Drag & Drop Upload + Light Up "Run" Button Only When File Is Input
+    // 2. Drag & Drop File Upload
     const dropZone = document.getElementById("dropZone");
     const fileInput = document.getElementById("data_file");
     const dropTitle = document.getElementById("dropTitle");
     const fileNameDisplay = document.getElementById("fileNameDisplay");
     const runBtn = document.getElementById("runBtn");
-
-    function updateFileLabel(file) {
-        const sizeKB = (file.size / 1024).toFixed(1);
-        if (dropTitle) dropTitle.textContent = file.name;
-        if (fileNameDisplay) fileNameDisplay.textContent = `Ready • ${sizeKB} KB • Click "Run"`;
-        if (runBtn) {
-            runBtn.disabled = false;
-            runBtn.classList.add("is-ready");
-        }
-    }
-
-    function resetFileLabel() {
-        if (runBtn) {
-            runBtn.disabled = true;
-            runBtn.classList.remove("is-ready");
-        }
-    }
 
     if (dropZone && fileInput) {
         dropZone.addEventListener("click", () => fileInput.click());
@@ -66,145 +35,241 @@ document.addEventListener("DOMContentLoaded", function () {
             dropZone.classList.add("dragover");
         });
 
-        dropZone.addEventListener("dragleave", () => {
-            dropZone.classList.remove("dragover");
-        });
+        dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
 
         dropZone.addEventListener("drop", (e) => {
             e.preventDefault();
             dropZone.classList.remove("dragover");
             if (e.dataTransfer.files.length > 0) {
                 fileInput.files = e.dataTransfer.files;
-                updateFileLabel(e.dataTransfer.files[0]);
+                handleFileSelection(e.dataTransfer.files[0]);
             }
         });
 
         fileInput.addEventListener("change", () => {
             if (fileInput.files.length > 0) {
-                updateFileLabel(fileInput.files[0]);
-            } else {
-                resetFileLabel();
+                handleFileSelection(fileInput.files[0]);
+            }
+        });
+
+        function handleFileSelection(file) {
+            const sizeKB = (file.size / 1024).toFixed(1);
+            dropTitle.textContent = file.name;
+            fileNameDisplay.textContent = `Selected • ${sizeKB} KB • Ready to clean`;
+            if (runBtn) runBtn.disabled = false;
+        }
+    }
+
+    // 3. Top KPI Mini Sparklines
+    function renderSparkline(canvasId, dataPoints, activeColor, mutedColor) {
+        const el = document.getElementById(canvasId);
+        if (!el) return;
+        new Chart(el, {
+            type: "bar",
+            data: {
+                labels: dataPoints.map((_, i) => i + 1),
+                datasets: [{
+                    data: dataPoints,
+                    backgroundColor: dataPoints.map((_, idx) =>
+                        idx === dataPoints.length - 1 ? activeColor : mutedColor
+                    ),
+                    borderRadius: 3,
+                    barPercentage: 0.65
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false }, tooltip: { enabled: false } },
+                scales: {
+                    x: { display: false },
+                    y: { display: false, beginAtZero: true }
+                }
             }
         });
     }
 
-    // 3. Interactive Visual Explorer (Chart.js)
+    renderSparkline("sparkChart1", [14, 18, 12, 22, 26], "#5B5BD6", "#E2E8F0");
+    renderSparkline("sparkChart2", [16, 14, 21, 24, 29], "#F49B9B", "#FDECEC");
+    renderSparkline("sparkChart3", [12, 19, 15, 25, 22], "#F5B971", "#FEF3C7");
+
+    // 4. Main Pastel Teal Bar Chart + Row Range Pills
     const chartCanvas = document.getElementById("analyticsChart");
     const xSelect = document.getElementById("chartXSelect");
     const ySelect = document.getElementById("chartYSelect");
     const typeSelect = document.getElementById("chartTypeSelect");
+    const rangeBtns = document.querySelectorAll(".seg-btn[data-range]");
+    let mainChart = null;
+    let activeBarLimit = 11;
 
-    if (chartCanvas && chartCanvas.dataset.payload && typeof Chart !== "undefined") {
+    if (chartCanvas && chartCanvas.dataset.payload) {
         const payload = JSON.parse(chartCanvas.dataset.payload);
-        let activeChart = null;
+        const catCols = payload.categorical_columns || [];
+        const numCols = payload.numeric_columns || [];
+        const rows = payload.rows || [];
 
-        if (xSelect && ySelect && payload.records && payload.records.length > 0) {
-            const xCols = payload.cat_cols && payload.cat_cols.length ? payload.cat_cols : payload.headers;
-            xCols.forEach((col) => {
-                const opt = document.createElement("option");
-                opt.value = col;
-                opt.textContent = col.replace(/_/g, " ");
-                if (col === payload.default_x) opt.selected = true;
-                xSelect.appendChild(opt);
-            });
+        if (xSelect && ySelect && catCols.length && numCols.length) {
+            catCols.forEach((col) => xSelect.add(new Option(col, col)));
+            numCols.forEach((col) => ySelect.add(new Option(col, col)));
 
-            const countOpt = document.createElement("option");
-            countOpt.value = "__count__";
-            countOpt.textContent = "Row Count";
-            ySelect.appendChild(countOpt);
-
-            (payload.num_cols || []).forEach((col) => {
-                const opt = document.createElement("option");
-                opt.value = col;
-                opt.textContent = `Sum of ${col.replace(/_/g, " ")}`;
-                if (col === payload.default_y) opt.selected = true;
-                ySelect.appendChild(opt);
-            });
-
-            function renderExplorerChart() {
+            function updateMainChart() {
                 const xKey = xSelect.value;
                 const yKey = ySelect.value;
                 const chartType = typeSelect ? typeSelect.value : "bar";
+                const totals = {};
 
-                const grouped = {};
-                payload.records.forEach((row) => {
-                    const label = String(row[xKey] ?? "Unknown");
-                    const addVal = yKey === "__count__" ? 1 : (parseFloat(row[yKey]) || 0);
-                    grouped[label] = (grouped[label] || 0) + addVal;
+                rows.forEach((r) => {
+                    const label = String(r[xKey] ?? "Unknown");
+                    const val = parseFloat(r[yKey]) || 0;
+                    totals[label] = (totals[label] || 0) + val;
                 });
 
-                const entries = Object.entries(grouped).slice(0, 12);
+                const entries = Object.entries(totals).slice(0, activeBarLimit);
                 const labels = entries.map(([k]) => k);
                 const values = entries.map(([, v]) => Math.round(v * 100) / 100);
+                const peakIdx = values.indexOf(Math.max(...values));
 
-                const palette = [
-                    "#3b82f6", "#10b981", "#06b6d4", "#6366f1",
-                    "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6"
-                ];
-
-                if (activeChart) activeChart.destroy();
-
-                activeChart = new Chart(chartCanvas, {
+                if (mainChart) mainChart.destroy();
+                mainChart = new Chart(chartCanvas, {
                     type: chartType,
                     data: {
                         labels: labels,
                         datasets: [{
-                            label: yKey === "__count__" ? `Count by ${xKey}` : `${yKey} by ${xKey}`,
+                            label: `${yKey} by ${xKey}`,
                             data: values,
-                            backgroundColor: chartType === "line" ? "rgba(59, 130, 246, 0.25)" : palette,
-                            borderColor: "#60a5fa",
-                            borderWidth: 2,
-                            borderRadius: chartType === "bar" ? 6 : 0,
-                            tension: 0.3,
-                            fill: chartType === "line"
+                            backgroundColor: labels.map((_, idx) =>
+                                idx === peakIdx ? "#5BB5B0" : "#C6ECEA"
+                            ),
+                            hoverBackgroundColor: "#5BB5B0",
+                            borderColor: "#5BB5B0",
+                            borderRadius: 6,
+                            maxBarThickness: 18
                         }]
                     },
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
                         plugins: {
-                            legend: {
-                                display: chartType === "doughnut" || chartType === "polarArea",
-                                labels: { color: "#9bb3d6" }
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: "#FFFFFF",
+                                titleColor: "#1E293B",
+                                bodyColor: "#5B5BD6",
+                                borderColor: "#E2E8F0",
+                                borderWidth: 1,
+                                padding: 10,
+                                cornerRadius: 8
                             }
                         },
-                        scales: (chartType === "bar" || chartType === "line") ? {
-                            x: { ticks: { color: "#9bb3d6" }, grid: { display: false } },
-                            y: { beginAtZero: true, ticks: { color: "#9bb3d6" }, grid: { color: "rgba(125, 179, 255, 0.12)" } }
-                        } : {}
+                        scales: {
+                            x: {
+                                grid: { display: false },
+                                ticks: { color: "#94A3B8", font: { size: 11 } }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                border: { display: false },
+                                grid: { color: "#F1F5F9" },
+                                ticks: { color: "#94A3B8", font: { size: 11 } }
+                            }
+                        }
                     }
                 });
             }
 
-            xSelect.addEventListener("change", renderExplorerChart);
-            ySelect.addEventListener("change", renderExplorerChart);
-            if (typeSelect) typeSelect.addEventListener("change", renderExplorerChart);
-            renderExplorerChart();
+            rangeBtns.forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    rangeBtns.forEach((b) => b.classList.remove("active"));
+                    btn.classList.add("active");
+                    activeBarLimit = parseInt(btn.dataset.range || "11", 10);
+                    updateMainChart();
+                });
+            });
+
+            xSelect.addEventListener("change", updateMainChart);
+            ySelect.addEventListener("change", updateMainChart);
+            if (typeSelect) typeSelect.addEventListener("change", updateMainChart);
+            updateMainChart();
         }
     }
 
-    // 4. Before / After Diff Tab Switcher, Search & Pagination
+    // 5. Right Rail Thick Doughnut Chart
+    const doughnutEl = document.getElementById("compositionDoughnut");
+    if (doughnutEl) {
+        const numCount = parseInt(doughnutEl.dataset.numeric || "2", 10);
+        const textCount = parseInt(doughnutEl.dataset.text || "3", 10);
+
+        new Chart(doughnutEl, {
+            type: "doughnut",
+            data: {
+                labels: ["Numeric Fields", "Categorical Fields"],
+                datasets: [{
+                    data: [numCount, textCount],
+                    backgroundColor: ["#7AC7C4", "#5B5BD6"],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                cutout: "60%",
+                plugins: {
+                    legend: {
+                        position: "bottom",
+                        labels: { color: "#64748B", boxWidth: 10, font: { size: 11 } }
+                    }
+                }
+            }
+        });
+    }
+
+    // 6. Right Rail 7-Day Pill Bar Chart
+    const weeklyEl = document.getElementById("weeklyPillChart");
+    if (weeklyEl) {
+        new Chart(weeklyEl, {
+            type: "bar",
+            data: {
+                labels: ["M", "T", "W", "T", "F", "S", "S"],
+                datasets: [{
+                    data: [12, 16, 22, 10, 18, 24, 28],
+                    backgroundColor: ["#CBD5E1", "#CBD5E1", "#5B5BD6", "#CBD5E1", "#CBD5E1", "#CBD5E1", "#5B5BD6"],
+                    borderRadius: 99,
+                    barThickness: 5
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false }, tooltip: { enabled: false } },
+                scales: {
+                    x: { grid: { display: false }, border: { display: false }, ticks: { color: "#94A3B8", font: { size: 10 } } },
+                    y: { display: false, beginAtZero: true }
+                }
+            }
+        });
+    }
+
+    // 7. Before / After Diff Tabs, Search Filter & Pagination
     const tabBtns = document.querySelectorAll(".tab-btn");
     const cleanedView = document.getElementById("cleanedView");
     const rawView = document.getElementById("rawView");
-    const searchInput = document.getElementById("tableSearchInput");
-    const prevBtn = document.getElementById("prevPageBtn");
-    const nextBtn = document.getElementById("nextPageBtn");
-    const pageInfo = document.getElementById("tablePageInfo");
+    let currentViewId = "cleanedView";
     let currentPage = 1;
-    const rowsPerPage = 8;
+    const rowsPerPage = 10;
 
-    function updateTablePagination() {
-        const activeWrapper = (rawView && rawView.style.display !== "none") ? rawView : cleanedView;
-        if (!activeWrapper) return;
-        const rows = Array.from(activeWrapper.querySelectorAll("tbody tr"));
-        const query = searchInput ? searchInput.value.toLowerCase().trim() : "";
+    function paginateTable() {
+        const container = document.getElementById(currentViewId);
+        const pageInfo = document.getElementById("tablePageInfo");
+        if (!container) return;
 
-        const matchingRows = rows.filter((tr) => tr.textContent.toLowerCase().includes(query));
+        const searchTerm = (document.getElementById("tableSearchInput")?.value || "").toLowerCase();
+        const allRows = Array.from(container.querySelectorAll("tbody tr"));
+        const matchingRows = allRows.filter((tr) => tr.textContent.toLowerCase().includes(searchTerm));
+
         const totalPages = Math.max(1, Math.ceil(matchingRows.length / rowsPerPage));
         if (currentPage > totalPages) currentPage = totalPages;
 
-        rows.forEach((tr) => (tr.style.display = "none"));
+        allRows.forEach((tr) => (tr.style.display = "none"));
         const start = (currentPage - 1) * rowsPerPage;
         matchingRows.slice(start, start + rowsPerPage).forEach((tr) => (tr.style.display = ""));
 
@@ -215,33 +280,48 @@ document.addEventListener("DOMContentLoaded", function () {
         btn.addEventListener("click", () => {
             tabBtns.forEach((b) => b.classList.remove("active"));
             btn.classList.add("active");
-            const target = btn.dataset.target;
-            if (cleanedView) cleanedView.style.display = target === "cleanedView" ? "block" : "none";
-            if (rawView) rawView.style.display = target === "rawView" ? "block" : "none";
+            currentViewId = btn.dataset.target;
             currentPage = 1;
-            updateTablePagination();
+            if (cleanedView) cleanedView.style.display = currentViewId === "cleanedView" ? "block" : "none";
+            if (rawView) rawView.style.display = currentViewId === "rawView" ? "block" : "none";
+            paginateTable();
         });
     });
 
-    if (searchInput) {
-        searchInput.addEventListener("input", () => {
+    const tableSearchInput = document.getElementById("tableSearchInput");
+    const globalSearchInput = document.getElementById("globalSearchInput");
+
+    if (tableSearchInput) {
+        tableSearchInput.addEventListener("input", () => {
             currentPage = 1;
-            updateTablePagination();
+            paginateTable();
         });
     }
-    if (prevBtn) {
-        prevBtn.addEventListener("click", () => {
+
+    if (globalSearchInput && tableSearchInput) {
+        globalSearchInput.addEventListener("input", () => {
+            tableSearchInput.value = globalSearchInput.value;
+            currentPage = 1;
+            paginateTable();
+        });
+    }
+
+    const prevPageBtn = document.getElementById("prevPageBtn");
+    const nextPageBtn = document.getElementById("nextPageBtn");
+    if (prevPageBtn) {
+        prevPageBtn.addEventListener("click", () => {
             if (currentPage > 1) {
                 currentPage--;
-                updateTablePagination();
+                paginateTable();
             }
         });
     }
-    if (nextBtn) {
-        nextBtn.addEventListener("click", () => {
+    if (nextPageBtn) {
+        nextPageBtn.addEventListener("click", () => {
             currentPage++;
-            updateTablePagination();
+            paginateTable();
         });
     }
-    updateTablePagination();
+
+    paginateTable();
 });
